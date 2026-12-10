@@ -1,0 +1,39 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not paste tokens, service account JSON, sheet links or real professor data.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you got.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Bot version
+      description: From CHANGELOG.md or the release you deployed
+    validations:
+      required: true
+  - type: dropdown
+    id: deploy
+    attributes:
+      label: How do you run it
+      options: [Docker, systemd, Other]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: Tokens are redacted automatically, but please check before pasting.
+      render: text
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `python -m bot.doctor`
+      description: Only for sheet or connection problems.
+      render: text

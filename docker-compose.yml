@@ -1,0 +1,15 @@
+services:
+  daneshvar:
+    build: .
+    image: daneshvarbot:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_PATH: /app/data/daneshvar.db
+      GOOGLE_SERVICE_ACCOUNT_JSON: /run/secrets/service_account.json
+    volumes:
+      - ./data:/app/data
+      - ./service_account.json:/run/secrets/service_account.json:ro
+    # The bot idles around 60 MB; this cap suits small servers.
+    mem_limit: 200m
+    cpus: 0.25

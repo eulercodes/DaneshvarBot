@@ -1,0 +1,20 @@
+[project]
+name = "daneshvarbot"
+version = "0.1.0"
+description = "Telegram bot that tracks professor outreach and grad applications in your own Google Sheet"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Ehsan Asgharzadeh" }]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["B904", "E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::telegram.warnings.PTBUserWarning"]
