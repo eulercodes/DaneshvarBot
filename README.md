@@ -6,142 +6,130 @@
   <a href="https://github.com/eulercodes/DaneshvarBot/actions/workflows/ci.yml"><img src="https://github.com/eulercodes/DaneshvarBot/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB.svg" alt="Python 3.11+">
-  <img src="https://img.shields.io/badge/memory-~60%20MB-2ea44f.svg" alt="About 60 MB idle">
+  <img src="https://img.shields.io/badge/PostgreSQL-14%2B-336791.svg" alt="PostgreSQL 14+">
 </p>
 
 # Daneshvar Bot
 
-**Track professors, outreach and deadlines for Master's and PhD applications from Telegram, in
-your own Google Sheet.**
+**A shared catalog of professors, plus a private tracker for your own grad applications, all inside
+Telegram.**
 
-*Daneshvar* (دانشور) means scholar in Persian. Applying abroad means juggling dozens of
-professors: who you emailed, who replied, who to follow up with, which deadline is next. A
-spreadsheet holds all of that, but a 70-column sheet is painful to update from your phone and
-easy to forget about. Daneshvar Bot gives the sheet a chat interface and a daily nudge.
+*Daneshvar* (دانشور) means scholar in Persian. Applying for a Master's or PhD means researching dozens
+of professors, emailing them, remembering who replied, and chasing deadlines. Every applicant repeats
+the same research. Daneshvar splits the problem in two:
 
-- **You own your data.** Everything lives in your Google Sheet. The bot stores only your Telegram
-  id and the sheet id.
-- **Fast updates.** Tap *Contacted*, *Reply > Positive*, *Reminder > In 7 days*. The bot fills in
-  dates, follow-up counts and statuses for you.
-- **A digest that matters.** One morning message with overdue reminders, closing deadlines and
-  professors who have not replied. Silent on days when nothing needs you.
-- **Built for CE and EE applicants**, but the fields work for any engineering or science field.
-- **Tiny and self-hosted.** About 60 MB of RAM at idle, no database server, runs on a small VPS.
-- **Multi-user.** Run it privately for yourself, or let a whole study group connect their own sheets.
+| Shared with everyone (reviewed) | Private to you |
+| --- | --- |
+| Universities and professors: name, department, research area, profile links, metrics, funding facts, verified public emails | Who you picked, priority, fit score, who you contacted and when, replies, reminders, notes, deadlines, application status |
+
+You search the catalog, tap **Track**, and from then on the bot keeps your private pipeline and nudges
+you every morning. When you add a professor nobody had listed, moderators review it and then it helps
+the next applicant too.
+
+- **Sign up in one tap.** Message the bot, agree to the rules, start using it. No sheet, no Google account.
+- **Private by construction.** Your tracking data is stored per user, and every query is scoped to you in SQL.
+  Tests deliberately try to break this. See [docs/PRIVACY.md](docs/PRIVACY.md).
+- **Quality control.** New professors, universities and corrections wait in a moderator queue. Emails become
+  public only after a moderator verifies them against a source page.
+- **Fast updates.** Tap *Contacted*, *Reply > Positive*, *Reminder > In 7 days*. Dates, follow-up counts and
+  statuses fill themselves in.
+- **A digest that matters.** One morning message with overdue reminders, closing deadlines and silent
+  professors. Quiet on days when nothing needs you.
+- **Your data stays yours.** `/export` downloads xlsx or csv. `/import` brings in a Daneshvar sheet.
+  `/delete_account` erases everything.
+- **Small and self-hosted.** About 60 MB of RAM for the bot, PostgreSQL alongside, runs on a small VPS.
 
 ## How it looks
 
 ```
-You:   /add
-Bot:   Which track is this professor for?   [Master's] [Doctorate]
-...
-Bot:   Added.
-       Dr. Sample Professor  Associate Professor
+You:   /find vlsi germany
+Bot:   2 matches. Tap one to see it or track it.
+       [Dr. Ada Lovelace, Technical University of Munich]
+
+You:   (taps, then "Track for Master's")
+Bot:   Dr. Ada Lovelace  Associate Professor
        Technical University of Munich, Germany
-       Master's · EE · Embedded Systems
-       Application: Researching
-       Not contacted yet
+       Application: Researching · Not contacted yet
        [Contacted] [Sent follow-up] [Reply >] [Reminder >] [Priority >] [Application >]
 
 (a week later, 08:00)
-Bot:   Daneshvar digest  Wed 09 Dec
+Bot:   Daneshvar digest  Wed 16 Dec
        Overdue reminders (1)
-       Dr. Sample Professor, TU Munich (since 2026-12-02)
+       Dr. Ada Lovelace, TU Munich (since 2026-12-15)
        Deadlines soon (1)
        Prof. Example, ETH Zurich: 5d
 ```
 
 ## Quick start
 
-You need: a Telegram account, a Google account, and somewhere to run a Python program
-(your laptop is fine to try it).
+You need Docker, a Telegram account, and a server (your laptop works to try it).
 
-1. **Create the bot** with [@BotFather](https://t.me/BotFather) and copy the token.
-   See [docs/TELEGRAM_BOT_SETUP.md](docs/TELEGRAM_BOT_SETUP.md).
-2. **Create a Google service account** and download its JSON key.
-   See [docs/GOOGLE_SHEETS_SETUP.md](docs/GOOGLE_SHEETS_SETUP.md).
+1. **Create the bot** with [@BotFather](https://t.me/BotFather) and copy the token
+   ([details](docs/TELEGRAM_BOT_SETUP.md)).
+2. **Get your Telegram id** from [@userinfobot](https://t.me/userinfobot). You will be the first admin.
 3. **Configure and run:**
 
    ```bash
    git clone https://github.com/eulercodes/DaneshvarBot.git
    cd DaneshvarBot
-   python -m venv .venv && source .venv/bin/activate
-   pip install -r requirements.txt
-   cp .env.example .env          # fill in TELEGRAM_BOT_TOKEN and the JSON path
-   python -m bot
+   cp .env.example .env
+   # edit .env: TELEGRAM_BOT_TOKEN, ADMIN_USER_IDS, POSTGRES_PASSWORD
+   docker compose up -d --build
    ```
 
-   Or with Docker: `docker compose up -d` (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
-4. **Get the sheet:** upload [`template/Daneshvar.xlsx`](template/Daneshvar.xlsx) to Google Drive,
-   open it, and choose *File > Save as Google Sheets*. Share it with the service account email
-   as **Editor**.
-5. **Talk to your bot:** send `/start`, then paste your sheet link.
+4. **Open your bot** in Telegram and send `/start`. Add a professor with `/add`, approve it with `/queue`.
 
-Check your setup any time with `python -m bot.doctor <sheet link>`.
+Without Docker: install PostgreSQL, `pip install -r requirements.txt`, set `DATABASE_URL`, run
+`python -m bot`. Check your setup any time with `python -m bot.doctor`. Full guide:
+[docs/SETUP.md](docs/SETUP.md).
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `/add` | Add a professor in a few taps |
-| `/find <text>` | Search name, university, country, area, keywords |
-| `/list` | Browse: all, selected, not contacted, waiting, reminders, positive, deadlines |
-| `/top` | Best matches by the sheet's Overall Score |
-| `/today` | What needs attention right now |
-| `/deadlines` | Upcoming application deadlines |
-| `/stats` | Pipeline overview |
-| `/digest [on\|off\|HH:MM]` | Daily digest settings |
-| `/timezone <Region/City>` | For example `/timezone Asia/Tehran` |
-| `/connect`, `/disconnect`, `/privacy` | Link, unlink and data information |
+| `/find <text>` | Search the catalog by name, university, country or topic |
+| `/add` | Add a professor the catalog does not have (goes to review) |
+| `/list`, `/top`, `/deadlines` | Your professors by status, best score, upcoming deadline |
+| `/today`, `/stats` | What needs attention now; pipeline overview |
+| `/uni <text>` | Professors at a university |
+| `/export [csv]`, `/import` | Download or bring in your data |
+| `/weights` | Tune how scores are calculated |
+| `/digest`, `/timezone` | Daily digest settings |
+| `/privacy`, `/delete_account` | What is stored; erase everything |
+| `/queue` | Moderators: review submissions |
+| `/promote`, `/demote`, `/ban`, `/unban`, `/staff` | Admins: manage moderators and accounts |
 
 Full reference: [docs/COMMANDS.md](docs/COMMANDS.md).
-
-## The sheet
-
-The bot works with the **Daneshvar workbook** in [`template/`](template/): a Master's tab, a
-Doctorate's tab, a dashboard and a scoring configuration. It scores each professor from research
-fit, paper relevance, citations, funding and communication status. The bot reads those scores and
-writes only the input cells, never your formulas. It finds columns by header name, so you can
-reorder or add your own columns freely. Details in [docs/SHEET_SCHEMA.md](docs/SHEET_SCHEMA.md).
-
-The optional Apps Script (`template/Daneshvar.gs`) adds duplicate checks, URL cleanup and reminder
-lists inside Google Sheets. The bot does not need it.
 
 ## Documentation
 
 | | |
 | --- | --- |
-| [Setup guide](docs/SETUP.md) | The whole path from zero to a working bot |
+| [Setup guide](docs/SETUP.md) | From zero to a working bot |
 | [Telegram bot setup](docs/TELEGRAM_BOT_SETUP.md) | BotFather, token, profile picture |
-| [Google Sheets setup](docs/GOOGLE_SHEETS_SETUP.md) | Service account, template, sharing |
-| [Deployment](docs/DEPLOYMENT.md) | Docker, systemd, low-memory servers, proxies |
+| [Deployment](docs/DEPLOYMENT.md) | Docker, systemd, backups, small servers, proxies |
 | [Commands](docs/COMMANDS.md) | Every command and button |
-| [Sheet schema](docs/SHEET_SCHEMA.md) | Columns the bot reads and writes |
+| [Moderation](docs/MODERATION.md) | Roles, the review queue, email verification, abuse limits |
+| [Data model](docs/DATA_MODEL.md) | Public catalog vs private tracker, tables |
+| [Import and export](docs/IMPORT_EXPORT.md) | File format, what happens to your rows |
 | [Architecture](docs/ARCHITECTURE.md) | How the code is organised |
-| [Privacy](docs/PRIVACY.md) | What is stored and where |
-| [FAQ](docs/FAQ.md) and [Troubleshooting](docs/TROUBLESHOOTING.md) | Common questions and fixes |
-| [Roadmap](docs/ROADMAP.md) | What is planned |
-| [Maintainers](docs/MAINTAINERS.md) | Releases and repository settings |
-
-## Hosting it for others
-
-Leave `ALLOWED_USER_IDS` empty and the bot is public: each person sends `/start` and connects
-their own sheet, shared with your service account. Use `MAX_USERS` to cap usage. Read
-[SECURITY.md](SECURITY.md) first: one service account can read every sheet shared with it, so
-protect your server and use a dedicated Google Cloud project. For friends only, set
-`ALLOWED_USER_IDS` instead.
+| [Privacy](docs/PRIVACY.md) | Who can see what |
+| [FAQ](docs/FAQ.md), [Troubleshooting](docs/TROUBLESHOOTING.md) | Common questions and fixes |
+| [Roadmap](docs/ROADMAP.md), [Maintainers](docs/MAINTAINERS.md) | What is planned; releases and repo settings |
 
 ## Limits to know about
 
-- The bot does not scrape Google Scholar or university pages. Citation numbers are entered by you
-  or by your own tooling. This keeps the bot reliable and within website rules.
+- The bot does not scrape Google Scholar or university pages. Metrics and emails come from people who
+  submit corrections with a source link, checked by moderators.
 - Email drafts are templates for you to personalise and send yourself. The bot never sends email.
-- A tab has 300 pre-built rows. See the schema doc to extend it.
+- Moderators review through the bot and cannot browse users' private tracking. Whoever runs the server
+  and database could technically read everything, so only use a bot run by someone you trust, or run
+  your own.
 
 ## Contributing
 
-Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). The test
-suite runs without a Telegram token or Google account.
+Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Tests run against a
+real PostgreSQL and need no Telegram token.
 
 ## License
 

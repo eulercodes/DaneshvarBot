@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -42,8 +41,9 @@ def parse_float(value: str | None) -> float | None:
 @dataclass
 class Professor:
     track: str  # "M" or "D"
-    row: int  # 1-based sheet row
+    tid: int  # tracking id (the private row owned by one user)
     data: dict[str, str] = field(default_factory=dict)
+    pid: int | None = None  # public professor id
 
     def get(self, column: str) -> str:
         return (self.data.get(column) or "").strip()
@@ -58,12 +58,6 @@ class Professor:
     @property
     def university(self) -> str:
         return self.get(S.COL_UNIVERSITY)
-
-    @property
-    def key(self) -> str:
-        """Short fingerprint used in callback data to detect moved rows."""
-        raw = f"{self.name.lower()}|{self.university.lower()}"
-        return hashlib.md5(raw.encode("utf-8"), usedforsecurity=False).hexdigest()[:6]
 
     @property
     def last_name(self) -> str:

@@ -47,13 +47,13 @@ def test_digest_sections(today):
         ),
     ]
     d = dg.build(profs, today)
-    assert [p.row for p in d.overdue] == [3]
-    assert [p.row for p in d.due_today] == [4]
-    assert [p.row for p, _ in d.deadlines] == [5]  # submitted excluded
-    assert [p.row for p in d.stale] == [7]
-    assert [p.row for p in d.unsent] == [8]
+    assert [p.tid for p in d.overdue] == [3]
+    assert [p.tid for p in d.due_today] == [4]
+    assert [p.tid for p, _ in d.deadlines] == [5]  # submitted excluded
+    assert [p.tid for p in d.stale] == [7]
+    assert [p.tid for p in d.unsent] == [8]
     assert not d.empty
-    assert all(p.row != 9 for p in d.focus())  # closed records ignored
+    assert all(p.tid != 9 for p in d.focus())  # closed records ignored
 
 
 def test_digest_empty(today):

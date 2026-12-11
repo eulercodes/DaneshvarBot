@@ -30,7 +30,7 @@ class Digest:
         """Professors worth a one-tap button under the digest (most urgent first)."""
         seen: dict[tuple[str, int], Professor] = {}
         for p in [*self.overdue, *self.due_today, *(p for p, _ in self.deadlines), *self.stale]:
-            seen.setdefault((p.track, p.row), p)
+            seen.setdefault((p.track, p.tid), p)
         return list(seen.values())[:SECTION_LIMIT]
 
 
@@ -43,10 +43,10 @@ def build(profs: list[Professor], today: date) -> Digest:
         state = p.reminder_state(today)
         if state == "overdue":
             d.overdue.append(p)
-            reminded.add((p.track, p.row))
+            reminded.add((p.track, p.tid))
         elif state == "due":
             d.due_today.append(p)
-            reminded.add((p.track, p.row))
+            reminded.add((p.track, p.tid))
         days = p.deadline_days(today)
         if days is not None and 0 <= days <= DEADLINE_WINDOW_DAYS and not p.submitted:
             d.deadlines.append((p, days))
@@ -55,7 +55,7 @@ def build(profs: list[Professor], today: date) -> Digest:
             p.awaiting_reply
             and age is not None
             and age >= STALE_AFTER_DAYS
-            and (p.track, p.row) not in reminded
+            and (p.track, p.tid) not in reminded
         ):
             d.stale.append(p)
         if p.is_yes(S.COL_SELECTED) and not p.is_yes(S.COL_CONTACTED):

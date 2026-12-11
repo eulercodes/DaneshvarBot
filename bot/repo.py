@@ -1,0 +1,751 @@
+"""All database access. Every query on private data is scoped by user id in SQL."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import date
+
+from psycopg_pool import AsyncConnectionPool
+
+from . import colmap, scoring
+from . import schema as S
+from . import validation as V
+from .models import Professor
+from .text import norm_country, norm_org, norm_person
+
+PROFESSOR_FIELDS = (
+    "title",
+    "faculty",
+    "department",
+    "eng_field",
+    "research_area",
+    "keywords",
+    "profile_url",
+    "lab_url",
+    "scholar_url",
+    "email",
+    "email_source_url",
+)
+
+
+@dataclass
+class UserRec:
+    id: int
+    chat_id: int
+    username: str | None
+    role: str
+    banned: bool
+    timezone: str
+    digest_enabled: bool
+    digest_hour: int
+    digest_minute: int
+    weights: dict | None
+    consented: bool
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == "admin"
+
+    @property
+    def is_staff(self) -> bool:
+        return self.role in {"moderator", "admin"}
+
+    @property
+    def scoring_weights(self) -> scoring.Weights:
+        return scoring.Weights.from_json(self.weights)
+
+
+@dataclass
+class Reviewed:
+    """Outcome of a moderation action, used to notify the submitter."""
+
+    kind: str
+    id: int
+    label: str
+    submitter_id: int | None
+    submitter_chat: int | None
+    note: str = ""
+
+
+@dataclass
+class QueueItem:
+    kind: str  # p professor, u university, c change request
+    id: int
+    data: dict = field(default_factory=dict)
+
+
+def _like(token: str) -> str:
+    return "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _user(row: dict) -> UserRec:
+    return UserRec(
+        id=row["id"],
+        chat_id=row["chat_id"],
+        username=row["username"],
+        role=row["role"],
+        banned=row["banned"],
+        timezone=row["timezone"],
+        digest_enabled=row["digest_enabled"],
+        digest_hour=row["digest_hour"],
+        digest_minute=row["digest_minute"],
+        weights=row["weights"],
+        consented=row["consented_at"] is not None,
+    )
+
+
+VISIBLE = """(p.status = 'approved' OR p.created_by = %(uid)s OR EXISTS (
+    SELECT 1 FROM trackings tv WHERE tv.professor_id = p.id AND tv.user_id = %(uid)s))
+    AND p.status <> 'rejected'"""
+
+
+class Repo:
+    def __init__(self, pool: AsyncConnectionPool, admin_ids: frozenset[int] = frozenset()):
+        self.pool = pool
+        self.admin_ids = admin_ids
+
+    async def _one(self, sql: str, params=None) -> dict | None:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql, params)
+            return await cur.fetchone()
+
+    async def _all(self, sql: str, params=None) -> list[dict]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql, params)
+            return await cur.fetchall()
+
+    async def _exec(self, sql: str, params=None) -> int:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql, params)
+            return cur.rowcount
+
+    # ------------------------------------------------------------------ users
+    async def upsert_user(
+        self, user_id: int, chat_id: int, username: str | None, tz: str, hour: int, minute: int
+    ) -> UserRec:
+        role = "admin" if user_id in self.admin_ids else "user"
+        row = await self._one(
+            """
+            INSERT INTO users (id, chat_id, username, role, timezone, digest_hour, digest_minute)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO UPDATE SET
+                chat_id = EXCLUDED.chat_id, username = EXCLUDED.username, last_seen_at = now(),
+                role = CASE WHEN %s THEN 'admin' ELSE users.role END
+            RETURNING *
+            """,
+            (user_id, chat_id, username, role, tz, hour, minute, user_id in self.admin_ids),
+        )
+        return _user(row)
+
+    async def get_user(self, user_id: int) -> UserRec | None:
+        row = await self._one("SELECT * FROM users WHERE id = %s", (user_id,))
+        return _user(row) if row else None
+
+    async def count_users(self) -> int:
+        return (await self._one("SELECT count(*) AS n FROM users"))["n"]
+
+    async def update_user(self, user_id: int, **fields) -> None:
+        allowed = {"timezone", "digest_enabled", "digest_hour", "digest_minute", "consented_at"}
+        sets, params = [], []
+        for key, value in fields.items():
+            if key == "weights":
+                sets.append("weights = %s::jsonb")
+                params.append(None if value is None else json.dumps(value))
+            elif key in allowed:
+                if key == "consented_at":
+                    sets.append("consented_at = now()")
+                    continue
+                sets.append(f"{key} = %s")
+                params.append(value)
+            else:
+                raise ValueError(f"cannot update {key}")
+        if sets:
+            await self._exec(f"UPDATE users SET {', '.join(sets)} WHERE id = %s", (*params, user_id))
+
+    async def digest_users(self) -> list[UserRec]:
+        rows = await self._all(
+            "SELECT * FROM users WHERE digest_enabled AND NOT banned AND consented_at IS NOT NULL"
+        )
+        return [_user(r) for r in rows]
+
+    async def delete_user(self, user_id: int) -> None:
+        """Remove the account and every private tracking. Public submissions stay, anonymised."""
+        await self.audit(user_id, "user_deleted", "user", user_id)
+        await self._exec("DELETE FROM users WHERE id = %s", (user_id,))
+
+    async def find_user(self, ref: str) -> UserRec | None:
+        ref = ref.strip()
+        if ref.lstrip("-").isdigit():
+            return await self.get_user(int(ref))
+        row = await self._one("SELECT * FROM users WHERE lower(username) = lower(%s)", (ref.lstrip("@"),))
+        return _user(row) if row else None
+
+    async def set_role(self, actor: int, target: int, role: str) -> bool:
+        if role not in {"user", "moderator"} or target in self.admin_ids:
+            return False
+        n = await self._exec("UPDATE users SET role = %s WHERE id = %s AND role <> 'admin'", (role, target))
+        if n:
+            await self.audit(actor, f"role_{role}", "user", target)
+        return bool(n)
+
+    async def set_banned(self, actor: int, target: int, banned: bool, reason: str = "") -> bool:
+        if target in self.admin_ids:
+            return False
+        n = await self._exec(
+            "UPDATE users SET banned = %s WHERE id = %s AND role <> 'admin'", (banned, target)
+        )
+        if n:
+            await self.audit(actor, "ban" if banned else "unban", "user", target, {"reason": reason})
+        return bool(n)
+
+    async def staff(self) -> list[UserRec]:
+        rows = await self._all("SELECT * FROM users WHERE role IN ('moderator', 'admin') ORDER BY role, id")
+        return [_user(r) for r in rows]
+
+    async def audit(
+        self,
+        actor: int | None,
+        action: str,
+        entity: str | None = None,
+        entity_id: int | None = None,
+        detail: dict | None = None,
+    ) -> None:
+        await self._exec(
+            "INSERT INTO audit_log (actor, action, entity, entity_id, detail) VALUES (%s, %s, %s, %s, %s::jsonb)",
+            (actor, action, entity, entity_id, json.dumps(detail) if detail else None),
+        )
+
+    # ---------------------------------------------------------------- catalog
+    async def search_professors(
+        self, user_id: int, query: str, limit: int = 8, university_id: int | None = None
+    ) -> list[dict]:
+        tokens = [t for t in query.casefold().split() if t][:5]
+        if not tokens:
+            return []
+        clauses, params = [], {"uid": user_id, "limit": limit, "uni": university_id}
+        if university_id is not None:
+            clauses.append("p.university_id = %(uni)s")
+        for i, tok in enumerate(tokens):
+            params[f"t{i}"] = _like(tok)
+            clauses.append(
+                f"(p.search_text LIKE %(t{i})s OR lower(u.name) LIKE %(t{i})s OR lower(u.country) LIKE %(t{i})s)"
+            )
+        return await self._all(
+            f"""
+            SELECT p.id, p.name, p.status, u.name AS university, u.country,
+                   ARRAY(SELECT t.track FROM trackings t WHERE t.professor_id = p.id AND t.user_id = %(uid)s) AS tracked
+            FROM professors p JOIN universities u ON u.id = p.university_id
+            WHERE {VISIBLE} AND {" AND ".join(clauses)}
+            ORDER BY (p.status = 'approved') DESC, p.name
+            LIMIT %(limit)s
+            """,
+            params,
+        )
+
+    async def get_catalog_professor(self, user_id: int, pid: int) -> dict | None:
+        return await self._one(
+            f"""
+            SELECT p.id, p.name, p.title, p.faculty, p.department, p.eng_field, p.research_area, p.keywords,
+                   p.profile_url, p.lab_url, p.scholar_url,
+                   CASE WHEN p.email_verified OR p.created_by = %(uid)s THEN p.email END AS email,
+                   p.email_verified, p.citations, p.h_index, p.i10_index, p.metrics_checked_on,
+                   p.funding_available, p.fully_funded, p.ra, p.ta, p.fellowship, p.position_available,
+                   p.status, u.id AS university_id, u.name AS university, u.country, u.status AS university_status,
+                   (p.created_by = %(uid)s) AS mine,
+                   COALESCE((SELECT json_agg(json_build_object('tid', t.id, 'track', t.track) ORDER BY t.track)
+                             FROM trackings t WHERE t.professor_id = p.id AND t.user_id = %(uid)s), '[]'::json) AS tracked
+            FROM professors p JOIN universities u ON u.id = p.university_id
+            WHERE p.id = %(pid)s AND {VISIBLE}
+            """,
+            {"uid": user_id, "pid": pid},
+        )
+
+    async def search_universities(self, user_id: int, query: str, limit: int = 6) -> list[dict]:
+        tokens = [t for t in query.casefold().split() if t][:4]
+        if not tokens:
+            return []
+        clauses, params = [], {"uid": user_id, "limit": limit}
+        for i, tok in enumerate(tokens):
+            params[f"t{i}"] = _like(tok)
+            clauses.append(f"(u.name_norm LIKE %(t{i})s OR lower(u.country) LIKE %(t{i})s)")
+        return await self._all(
+            f"""
+            SELECT u.id, u.name, u.country, u.status FROM universities u
+            WHERE u.status <> 'rejected'
+              AND (u.status = 'approved' OR u.created_by = %(uid)s OR EXISTS (
+                    SELECT 1 FROM professors p JOIN trackings t ON t.professor_id = p.id
+                    WHERE p.university_id = u.id AND t.user_id = %(uid)s))
+              AND {" AND ".join(clauses)}
+            ORDER BY (u.status = 'approved') DESC, u.name LIMIT %(limit)s
+            """,
+            params,
+        )
+
+    async def university_name(self, user_id: int, university_id: int) -> str | None:
+        rows = await self.search_universities_by_id(user_id, university_id)
+        return rows["name"] if rows else None
+
+    async def search_universities_by_id(self, user_id: int, university_id: int) -> dict | None:
+        return await self._one(
+            """
+            SELECT u.id, u.name FROM universities u
+            WHERE u.id = %(uni)s AND u.status <> 'rejected' AND (u.status = 'approved' OR u.created_by = %(uid)s
+              OR EXISTS (SELECT 1 FROM professors p JOIN trackings t ON t.professor_id = p.id
+                         WHERE p.university_id = u.id AND t.user_id = %(uid)s))
+            """,
+            {"uid": user_id, "uni": university_id},
+        )
+
+    async def find_university(self, user_id: int, name: str, country: str = "") -> int | None:
+        """Best visible university match by normalised name (and country when given)."""
+        rows = await self._all(
+            """
+            SELECT u.id FROM universities u
+            WHERE u.name_norm = %(n)s AND u.status <> 'rejected'
+              AND (%(c)s = '' OR lower(u.country) = %(c)s OR u.country = '')
+              AND (u.status = 'approved' OR u.created_by = %(uid)s OR EXISTS (
+                    SELECT 1 FROM professors p JOIN trackings t ON t.professor_id = p.id
+                    WHERE p.university_id = u.id AND t.user_id = %(uid)s))
+            ORDER BY (u.status = 'approved') DESC, u.id LIMIT 1
+            """,
+            {"n": norm_org(name), "c": norm_country(country), "uid": user_id},
+        )
+        return rows[0]["id"] if rows else None
+
+    async def find_professor(self, user_id: int, university_id: int, name: str) -> int | None:
+        rows = await self._all(
+            f"""
+            SELECT p.id FROM professors p
+            WHERE p.university_id = %(uni)s AND p.name_norm = %(n)s AND {VISIBLE} LIMIT 1
+            """,
+            {"uni": university_id, "n": norm_person(name), "uid": user_id},
+        )
+        return rows[0]["id"] if rows else None
+
+    async def professors_of(self, user_id: int, university_id: int, limit: int = 30) -> list[dict]:
+        return await self._all(
+            f"""
+            SELECT p.id, p.name, p.status, u.name AS university, u.country,
+                   ARRAY(SELECT t.track FROM trackings t WHERE t.professor_id = p.id AND t.user_id = %(uid)s) AS tracked
+            FROM professors p JOIN universities u ON u.id = p.university_id
+            WHERE p.university_id = %(uni)s AND {VISIBLE}
+            ORDER BY p.name LIMIT %(limit)s
+            """,
+            {"uid": user_id, "uni": university_id, "limit": limit},
+        )
+
+    async def create_university(
+        self, user: UserRec, name: str, country: str, website: str | None = None
+    ) -> tuple[int, bool]:
+        status = "approved" if user.is_staff else "pending"
+        row = await self._one(
+            """
+            INSERT INTO universities (name, name_norm, country, website, status, created_by, reviewed_by, reviewed_at)
+            VALUES (%s, %s, %s, %s, %s, %s, CASE WHEN %s = 'approved' THEN %s END,
+                    CASE WHEN %s = 'approved' THEN now() END)
+            ON CONFLICT (name_norm, lower(country)) WHERE status <> 'rejected' DO NOTHING
+            RETURNING id
+            """,
+            (
+                V.text(name, 160),
+                norm_org(name),
+                V.text(country, 80),
+                website,
+                status,
+                user.id,
+                status,
+                user.id,
+                status,
+            ),
+        )
+        if row:
+            return row["id"], True
+        existing = await self._one(
+            "SELECT id FROM universities WHERE name_norm = %s AND lower(country) = lower(%s) AND status <> 'rejected'",
+            (norm_org(name), V.text(country, 80)),
+        )
+        return existing["id"], False
+
+    async def create_professor(
+        self, user: UserRec, university_id: int, name: str, fields: dict[str, str | None]
+    ) -> tuple[int, bool]:
+        """Create a pending professor, or return the existing one with the same name at the university."""
+        status = "approved" if user.is_staff else "pending"
+        cols = {k: (fields.get(k) or None) for k in PROFESSOR_FIELDS}
+        has_proof = bool(cols["email"] and cols["email_source_url"])
+        names = ", ".join(PROFESSOR_FIELDS)
+        marks = ", ".join(["%s"] * len(PROFESSOR_FIELDS))
+        row = await self._one(
+            f"""
+            INSERT INTO professors (university_id, name, name_norm, {names}, status, created_by,
+                                    reviewed_by, reviewed_at, email_verified)
+            VALUES (%s, %s, %s, {marks}, %s, %s,
+                    CASE WHEN %s = 'approved' THEN %s END, CASE WHEN %s = 'approved' THEN now() END, %s)
+            ON CONFLICT (university_id, name_norm) WHERE status <> 'rejected' DO NOTHING
+            RETURNING id
+            """,
+            (
+                university_id,
+                V.text(name, 120),
+                norm_person(name),
+                *cols.values(),
+                status,
+                user.id,
+                status,
+                user.id,
+                status,
+                user.is_staff and has_proof,
+            ),
+        )
+        if row:
+            return row["id"], True
+        existing = await self._one(
+            "SELECT id FROM professors WHERE university_id = %s AND name_norm = %s AND status <> 'rejected'",
+            (university_id, norm_person(name)),
+        )
+        return existing["id"], False
+
+    async def submission_block(self, user: UserRec, daily_limit: int, pending_cap: int) -> str | None:
+        """Return a message when the user may not submit more public entries right now."""
+        if user.is_staff:
+            return None
+        row = await self._one(
+            """
+            SELECT
+              (SELECT count(*) FROM professors WHERE created_by = %(u)s AND created_at > now() - interval '1 day')
+            + (SELECT count(*) FROM universities WHERE created_by = %(u)s AND created_at > now() - interval '1 day')
+            + (SELECT count(*) FROM change_requests WHERE submitted_by = %(u)s AND created_at > now() - interval '1 day')
+              AS recent,
+              (SELECT count(*) FROM professors WHERE created_by = %(u)s AND status = 'pending')
+            + (SELECT count(*) FROM universities WHERE created_by = %(u)s AND status = 'pending')
+            + (SELECT count(*) FROM change_requests WHERE submitted_by = %(u)s AND status = 'pending')
+              AS pending
+            """,
+            {"u": user.id},
+        )
+        if row["pending"] >= pending_cap:
+            return f"You already have {row['pending']} submissions waiting for review. Please wait for moderators to catch up."
+        if row["recent"] >= daily_limit:
+            return "You reached today's submission limit. Please try again tomorrow."
+        return None
+
+    # --------------------------------------------------------------- trackings
+    async def track(self, user_id: int, pid: int, track: str) -> tuple[int, bool] | None:
+        """Start tracking a visible professor. Returns (tracking id, created) or None if not visible."""
+        if track not in S.TRACKS:
+            raise ValueError(track)
+        visible = await self._one(
+            f"SELECT 1 AS ok FROM professors p WHERE p.id = %(pid)s AND {VISIBLE}",
+            {"uid": user_id, "pid": pid},
+        )
+        if not visible:
+            return None
+        row = await self._one(
+            """
+            INSERT INTO trackings (user_id, professor_id, track) VALUES (%s, %s, %s)
+            ON CONFLICT (user_id, professor_id, track) DO NOTHING RETURNING id
+            """,
+            (user_id, pid, track),
+        )
+        if row:
+            return row["id"], True
+        existing = await self._one(
+            "SELECT id FROM trackings WHERE user_id = %s AND professor_id = %s AND track = %s",
+            (user_id, pid, track),
+        )
+        return existing["id"], False
+
+    @staticmethod
+    def _professor(row: dict, weights: scoring.Weights) -> Professor:
+        data = colmap.tracked_data(row)
+        track = row["track"]
+        score = scoring.overall(data, track, weights)
+        data[S.COL_OVERALL] = "" if score is None else f"{score:g}"
+        data[S.COL_AUTO_PRIORITY] = scoring.priority(score)
+        return Professor(track=track, tid=row["tid"], data=data, pid=row["pid"])
+
+    async def list_trackings(self, user_id: int, weights: scoring.Weights) -> list[Professor]:
+        rows = await self._all(colmap.TRACKED_SELECT + " WHERE t.user_id = %s ORDER BY t.id", (user_id,))
+        profs = [self._professor(r, weights) for r in rows]
+        scores = [p.overall for p in profs if p.overall is not None]
+        for p in profs:
+            if p.overall is not None:
+                p.data[S.COL_RANK] = str(1 + sum(1 for s in scores if s > p.overall))
+        return profs
+
+    async def get_tracking(self, user_id: int, tid: int, weights: scoring.Weights) -> Professor | None:
+        row = await self._one(colmap.TRACKED_SELECT + " WHERE t.user_id = %s AND t.id = %s", (user_id, tid))
+        return self._professor(row, weights) if row else None
+
+    async def update_tracking(self, user_id: int, tid: int, changes: dict[str, str]) -> list[str] | None:
+        sets, params, written = [], [], []
+        for col, value in changes.items():
+            spec = colmap.PRIVATE.get(col)
+            if spec is None:
+                continue
+            db, kind = spec
+            sets.append(f"{db} = %s")
+            params.append(colmap.from_text(kind, value))
+            written.append(col)
+        if not sets:
+            return []
+        row = await self._one(
+            f"UPDATE trackings SET {', '.join(sets)}, updated_at = now() WHERE id = %s AND user_id = %s RETURNING id",
+            (*params, tid, user_id),
+        )
+        return written if row else None
+
+    async def untrack(self, user_id: int, tid: int) -> bool:
+        return bool(await self._exec("DELETE FROM trackings WHERE id = %s AND user_id = %s", (tid, user_id)))
+
+    # -------------------------------------------------------- change requests
+    async def create_change_request(
+        self,
+        user_id: int,
+        pid: int,
+        code: str | None,
+        new_value: str | None,
+        source_url: str | None,
+        reason: str | None,
+    ) -> int | None:
+        visible = await self._one(
+            f"SELECT 1 AS ok FROM professors p WHERE p.id = %(pid)s AND {VISIBLE}",
+            {"uid": user_id, "pid": pid},
+        )
+        if not visible:
+            return None
+        if code is not None and code not in V.EDITABLE:
+            raise ValueError(code)
+        row = await self._one(
+            """
+            INSERT INTO change_requests (entity, entity_id, field, new_value, source_url, reason, submitted_by)
+            VALUES ('professor', %s, %s, %s, %s, %s, %s) RETURNING id
+            """,
+            (pid, code, new_value, source_url, V.text(reason, 500) or None, user_id),
+        )
+        return row["id"]
+
+    # -------------------------------------------------------------- moderation
+    async def queue_count(self) -> int:
+        row = await self._one(
+            """
+            SELECT (SELECT count(*) FROM professors WHERE status = 'pending')
+                 + (SELECT count(*) FROM universities u WHERE status = 'pending' AND NOT EXISTS (
+                        SELECT 1 FROM professors p WHERE p.university_id = u.id AND p.status = 'pending'))
+                 + (SELECT count(*) FROM change_requests WHERE status = 'pending') AS n
+            """
+        )
+        return row["n"]
+
+    async def next_queue_item(self) -> QueueItem | None:
+        row = await self._one(
+            """
+            SELECT kind, id FROM (
+              SELECT 'p' AS kind, id, created_at FROM professors WHERE status = 'pending'
+              UNION ALL
+              SELECT 'u', u.id, u.created_at FROM universities u WHERE u.status = 'pending'
+                 AND NOT EXISTS (SELECT 1 FROM professors p WHERE p.university_id = u.id AND p.status = 'pending')
+              UNION ALL
+              SELECT 'c', id, created_at FROM change_requests WHERE status = 'pending'
+            ) q ORDER BY created_at, id LIMIT 1
+            """
+        )
+        return await self.queue_item(row["kind"], row["id"]) if row else None
+
+    async def queue_item(self, kind: str, item_id: int) -> QueueItem | None:
+        if kind == "p":
+            data = await self._one(
+                """
+                SELECT p.*, u.name AS university, u.country, u.status AS university_status,
+                       s.username AS submitter_name, s.id AS submitter,
+                       (SELECT count(*) FROM professors o WHERE o.university_id = p.university_id
+                          AND o.status = 'approved') AS colleagues
+                FROM professors p JOIN universities u ON u.id = p.university_id
+                LEFT JOIN users s ON s.id = p.created_by WHERE p.id = %s
+                """,
+                (item_id,),
+            )
+        elif kind == "u":
+            data = await self._one(
+                "SELECT u.*, s.username AS submitter_name, s.id AS submitter FROM universities u "
+                "LEFT JOIN users s ON s.id = u.created_by WHERE u.id = %s",
+                (item_id,),
+            )
+        elif kind == "c":
+            data = await self._one(
+                """
+                SELECT c.*, p.name AS professor, u.name AS university, s.username AS submitter_name,
+                       p.status AS professor_status,
+                       to_jsonb(p) ->> (CASE WHEN c.field IS NULL THEN NULL ELSE
+                           (CASE c.field WHEN 'email' THEN 'email' WHEN 'profile' THEN 'profile_url'
+                            WHEN 'lab' THEN 'lab_url' WHEN 'scholar' THEN 'scholar_url' WHEN 'area' THEN 'research_area'
+                            WHEN 'keywords' THEN 'keywords' WHEN 'dept' THEN 'department' WHEN 'faculty' THEN 'faculty'
+                            WHEN 'title' THEN 'title' WHEN 'field' THEN 'eng_field' WHEN 'h' THEN 'h_index'
+                            WHEN 'cites' THEN 'citations' WHEN 'i10' THEN 'i10_index' WHEN 'funding' THEN 'funding_available'
+                            WHEN 'full' THEN 'fully_funded' WHEN 'ra' THEN 'ra' WHEN 'ta' THEN 'ta'
+                            WHEN 'fellow' THEN 'fellowship' WHEN 'position' THEN 'position_available' END) END) AS old_value
+                FROM change_requests c
+                JOIN professors p ON c.entity = 'professor' AND p.id = c.entity_id
+                JOIN universities u ON u.id = p.university_id
+                LEFT JOIN users s ON s.id = c.submitted_by WHERE c.id = %s
+                """,
+                (item_id,),
+            )
+        else:
+            return None
+        return QueueItem(kind, item_id, data) if data else None
+
+    async def _submitter(self, user_id: int | None) -> tuple[int | None, int | None]:
+        if user_id is None:
+            return None, None
+        row = await self._one("SELECT id, chat_id FROM users WHERE id = %s", (user_id,))
+        return (row["id"], row["chat_id"]) if row else (None, None)
+
+    async def approve(
+        self, kind: str, item_id: int, reviewer: int, *, drop_email: bool = False
+    ) -> Reviewed | None:
+        if kind == "p":
+            row = await self._one(
+                """
+                UPDATE professors SET status = 'approved', reviewed_by = %s, reviewed_at = now(), updated_at = now(),
+                    email_verified = (NOT %s) AND email IS NOT NULL AND email_source_url IS NOT NULL,
+                    email = CASE WHEN %s THEN NULL ELSE email END,
+                    email_source_url = CASE WHEN %s THEN NULL ELSE email_source_url END
+                WHERE id = %s AND status = 'pending' RETURNING name, created_by, university_id
+                """,
+                (reviewer, drop_email, drop_email, drop_email, item_id),
+            )
+            if not row:
+                return None
+            await self._exec(
+                "UPDATE universities SET status = 'approved', reviewed_by = %s, reviewed_at = now() "
+                "WHERE id = %s AND status = 'pending'",
+                (reviewer, row["university_id"]),
+            )
+            label = row["name"]
+            by = row["created_by"]
+        elif kind == "u":
+            row = await self._one(
+                "UPDATE universities SET status = 'approved', reviewed_by = %s, reviewed_at = now() "
+                "WHERE id = %s AND status = 'pending' RETURNING name, created_by",
+                (reviewer, item_id),
+            )
+            if not row:
+                return None
+            label, by = row["name"], row["created_by"]
+        elif kind == "c":
+            return await self._approve_change(item_id, reviewer)
+        else:
+            return None
+        await self.audit(
+            reviewer,
+            "approve",
+            {"p": "professor", "u": "university"}[kind],
+            item_id,
+            {"drop_email": drop_email} if drop_email else None,
+        )
+        sid, chat = await self._submitter(by)
+        return Reviewed(kind, item_id, label, sid, chat)
+
+    async def _approve_change(self, cid: int, reviewer: int) -> Reviewed | None:
+        item = await self._one("SELECT * FROM change_requests WHERE id = %s AND status = 'pending'", (cid,))
+        if not item:
+            return None
+        note = ""
+        label = "your report"
+        prof = await self._one("SELECT name, status FROM professors WHERE id = %s", (item["entity_id"],))
+        if item["field"] is not None:
+            label = f"your edit to {prof['name']}" if prof else "your edit"
+            spec = V.EDITABLE[item["field"]]
+            _, column, validator, needs_source = spec
+            if not prof or prof["status"] != "approved":
+                note = "the professor is no longer in the catalog"
+                await self._finish_change(cid, "rejected", reviewer, note)
+            else:
+                value = validator(item["new_value"]) or None
+                extra, params = "", []
+                if column == "email":
+                    extra = ", email_source_url = %s, email_verified = %s"
+                    params = [item["source_url"], bool(value and item["source_url"])]
+                elif column in {"h_index", "citations", "i10_index"}:
+                    extra = ", metrics_checked_on = %s"
+                    params = [date.today()]
+                await self._exec(
+                    f"UPDATE professors SET {column} = %s{extra}, updated_at = now() WHERE id = %s",
+                    (value, *params, item["entity_id"]),
+                )
+                await self._finish_change(cid, "approved", reviewer, "")
+        else:
+            await self._finish_change(cid, "approved", reviewer, "")
+        await self.audit(reviewer, "approve", "change_request", cid)
+        sid, chat = await self._submitter(item["submitted_by"])
+        return Reviewed("c", cid, label, sid, chat, note)
+
+    async def _finish_change(self, cid: int, status: str, reviewer: int, note: str) -> None:
+        await self._exec(
+            "UPDATE change_requests SET status = %s, reviewed_by = %s, reviewed_at = now(), review_note = %s "
+            "WHERE id = %s",
+            (status, reviewer, note or None, cid),
+        )
+
+    async def reject(self, kind: str, item_id: int, reviewer: int, note: str = "") -> Reviewed | None:
+        if kind == "p":
+            row = await self._one(
+                "UPDATE professors SET status = 'rejected', reviewed_by = %s, reviewed_at = now(), review_note = %s "
+                "WHERE id = %s AND status = 'pending' RETURNING name, created_by",
+                (reviewer, note or None, item_id),
+            )
+            label = row and row["name"]
+            by = row and row["created_by"]
+        elif kind == "u":
+            row = await self._one(
+                "UPDATE universities SET status = 'rejected', reviewed_by = %s, reviewed_at = now(), review_note = %s "
+                "WHERE id = %s AND status = 'pending' RETURNING name, created_by",
+                (reviewer, note or None, item_id),
+            )
+            label = row and row["name"]
+            by = row and row["created_by"]
+        elif kind == "c":
+            row = await self._one(
+                "SELECT submitted_by FROM change_requests WHERE id = %s AND status = 'pending'", (item_id,)
+            )
+            if row:
+                await self._finish_change(item_id, "rejected", reviewer, note)
+            label, by = "your suggestion", row and row["submitted_by"]
+        else:
+            return None
+        if not row:
+            return None
+        await self.audit(
+            reviewer,
+            "reject",
+            {"p": "professor", "u": "university", "c": "change_request"}[kind],
+            item_id,
+            {"note": note} if note else None,
+        )
+        sid, chat = await self._submitter(by)
+        return Reviewed(kind, item_id, label, sid, chat, note)
+
+    async def hide_professor(self, reviewer: int, pid: int, note: str = "") -> bool:
+        """Remove an approved professor from the catalog (existing trackings keep working privately)."""
+        n = await self._exec(
+            "UPDATE professors SET status = 'rejected', reviewed_by = %s, reviewed_at = now(), review_note = %s "
+            "WHERE id = %s AND status = 'approved'",
+            (reviewer, note or None, pid),
+        )
+        if n:
+            await self.audit(reviewer, "hide", "professor", pid, {"note": note} if note else None)
+        return bool(n)
+
+    async def stats(self) -> dict:
+        row = await self._one(
+            """
+            SELECT (SELECT count(*) FROM users) AS users,
+                   (SELECT count(*) FROM professors WHERE status = 'approved') AS professors,
+                   (SELECT count(*) FROM universities WHERE status = 'approved') AS universities,
+                   (SELECT count(*) FROM trackings) AS trackings
+            """
+        )
+        row["pending"] = await self.queue_count()
+        return row

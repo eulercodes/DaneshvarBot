@@ -12,10 +12,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Package the sheet template
+      - name: Package the import template
         run: |
           mkdir dist
-          cp template/Daneshvar.xlsx template/Daneshvar.gs dist/
+          cp template/Daneshvar.xlsx dist/
       - name: Extract release notes from CHANGELOG
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -30,4 +30,3 @@ jobs:
           body_path: notes.md
           files: |
             dist/Daneshvar.xlsx
-            dist/Daneshvar.gs

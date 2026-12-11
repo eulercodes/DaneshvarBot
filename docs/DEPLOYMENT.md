@@ -1,32 +1,30 @@
 # Deployment
 
-The bot uses long polling, so it needs **no open ports, domain or HTTPS**. It only makes outbound
-connections to Telegram and Google.
+The bot uses long polling, so it needs **no open ports, domain or HTTPS**. It makes outbound
+connections to Telegram and to PostgreSQL. The bot itself uses about 60 MB of RAM at idle; PostgreSQL
+runs next to it.
 
-Measured at roughly 60 MB of RAM at idle on Python 3.12. Docker and systemd examples below cap it
-well under 250 MB.
-
-## Docker (recommended)
+## Docker Compose (recommended)
 
 ```bash
-cp .env.example .env              # fill in the token
-# put service_account.json in the project folder
+cp .env.example .env     # set TELEGRAM_BOT_TOKEN, ADMIN_USER_IDS, POSTGRES_PASSWORD
 docker compose up -d --build
-docker compose logs -f
+docker compose logs -f bot
 ```
 
-`docker-compose.yml` mounts `./data` (the small SQLite file) and the key file read-only, limits
-memory to 200 MB and CPU to a quarter core.
+`docker-compose.yml` starts PostgreSQL 16 with small-server settings (32 MB shared buffers, 20
+connections, 200 MB cap) and the bot (150 MB cap, a quarter core). The bot waits for the database to be
+healthy and applies migrations on start.
 
 Pre-built images are published to `ghcr.io/eulercodes/daneshvarbot` for each release tag.
 
-## systemd
+## systemd (bot) with an existing PostgreSQL
 
 ```ini
 # /etc/systemd/system/daneshvar.service
 [Unit]
 Description=Daneshvar Bot
-After=network-online.target
+After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
@@ -44,36 +42,43 @@ WantedBy=multi-user.target
 ```
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now daneshvar
+sudo systemctl daemon-reload && sudo systemctl enable --now daneshvar
 journalctl -u daneshvar -f
 ```
 
-Keep `.env` and `service_account.json` readable only by the service user (`chmod 600`).
+Keep `.env` readable only by the service user (`chmod 600`).
 
-## Small servers
+## Managed PostgreSQL
 
-- Run exactly one instance. Two instances polling the same token fight each other.
-- Keep `CACHE_TTL_SECONDS` at 30 or higher to limit Google calls and CPU.
-- The digest job reads each user's sheet once per day.
-- Memory grows slightly per active user (a few kilobytes of cached rows, bounded to 64 users in
-  the in-memory cache).
+Any PostgreSQL 14+ works. Put its URL in `DATABASE_URL` (add `?sslmode=require` for hosted databases).
+The bot needs permission to create tables on first run. Keep `DB_POOL_MAX` small (default 4).
 
-## Proxies and blocked networks
+## Backups
 
-Set `TELEGRAM_PROXY_URL`. See [TELEGRAM_BOT_SETUP.md](TELEGRAM_BOT_SETUP.md).
+The database is the only state. Back it up on a schedule:
+
+```bash
+docker compose exec -T db pg_dump -U daneshvar daneshvar | gzip > daneshvar-$(date +%F).sql.gz
+```
+
+Test a restore occasionally. Treat backups as sensitive: they contain every user's private tracking data.
 
 ## Updating
 
 ```bash
 git pull
-docker compose up -d --build        # or: pip install -r requirements.txt && restart the service
+docker compose up -d --build
 ```
 
-Read `CHANGELOG.md` first. User data is in `data/daneshvar.db`.
+Read `CHANGELOG.md` first. Migrations are applied automatically and are never edited after release; new
+changes arrive as new numbered files in `bot/migrations/`.
 
-## Backups
+## Small servers
 
-Back up `data/daneshvar.db` if you like, but it only maps users to sheet ids and settings. Losing it
-means users send `/start` and paste their sheet link again. Their professor data is safe in their
-sheets.
+- Run exactly one bot instance. Two instances polling one token fight each other.
+- Keep `DB_POOL_MAX` at 4 or lower.
+- Digests are sent per user at their chosen time, one query each. They are cheap.
+
+## Proxies and blocked networks
+
+Set `TELEGRAM_PROXY_URL` (see [TELEGRAM_BOT_SETUP.md](TELEGRAM_BOT_SETUP.md)).

@@ -14,13 +14,15 @@ reply within a week.
 
 ## What the bot protects, and what it relies on
 
-- **Spreadsheet data stays in the user's sheet.** The bot stores only Telegram user id, chat id,
-  sheet id, timezone and digest time.
-- **Formula injection is blocked.** Text typed into the bot is written to the sheet with a leading
-  apostrophe when it starts with `=`, `+`, `-` or `@`.
-- **Secrets are never logged.** Bot tokens are redacted from log output and the service account
-  JSON is excluded from config reprs.
-- **Access control.** Set `ALLOWED_USER_IDS` for a private bot; set `MAX_USERS` to cap a public one.
-- **One service account serves all users.** Anyone who can read your server's environment or
-  `service_account.json` can read every sheet shared with it. Protect the host accordingly, use a
-  dedicated Google Cloud project, and never reuse that service account for anything else.
+- **Private tracking is scoped by user in SQL.** Every query on private rows includes the owner's id, so
+  tampered buttons cannot reach someone else's data. Tests attack this on purpose and are mutation-checked.
+- **Review before publish.** Pending entries are visible only to their creator and the users tracking them.
+  Emails are public only after a moderator verifies a source.
+- **Untrusted input.** Text is escaped on display, links must be http or https, files are size and row
+  limited, and exported cells are stored as text so they cannot run as spreadsheet formulas.
+- **Secrets are never logged.** Bot tokens and database passwords are redacted from log output, and
+  configuration objects hide the database URL in their repr.
+- **Access control.** `ALLOWED_USER_IDS` makes a private bot; `MAX_USERS`, `SUBMISSION_DAILY_LIMIT` and
+  `MAX_PENDING_PER_USER` bound a public one; admins can ban accounts.
+- **Not encrypted at rest.** Whoever can read the database can read every user's private tracking. Restrict
+  database access, encrypt disks and backups, and use a dedicated database user for the bot.

@@ -1,8 +1,15 @@
 """Inline keyboards and callback-data helpers.
 
-Callback data is limited to 64 bytes by Telegram, so every payload is short:
-``a:<action>:<track>:<row>:<key>[:<arg>]`` where ``key`` is a 6 character
-fingerprint of the professor row (see Professor.key).
+Callback data is limited to 64 bytes. Private rows are addressed by tracking id and every
+handler re-checks in SQL that the tapping user owns that id, so tampering with a button
+cannot reach someone else's data.
+
+    c:<tid>                      open a tracked professor
+    a:<action>:<tid>[:<arg>]     change status
+    m:<menu>:<tid>               open a submenu
+    n:<tid>   d:<tpl>:<tid>      note, email draft
+    p:<pid>   t:<pid>:<M|D>      public professor view, start tracking
+    l:<filter>:<page>            lists
 """
 
 from __future__ import annotations
@@ -21,40 +28,40 @@ def cb(*parts: object) -> str:
     return data
 
 
-def ref(p: Professor) -> tuple[str, int, str]:
-    return (p.track, p.row, p.key)
-
-
 def card_keyboard(p: Professor) -> Markup:
-    t, r, k = ref(p)
+    t = p.tid
     return Markup(
         [
             [
-                Btn("Contacted", callback_data=cb("a", "ct", t, r, k)),
-                Btn("Sent follow-up", callback_data=cb("a", "fu", t, r, k)),
+                Btn("Contacted", callback_data=cb("a", "ct", t)),
+                Btn("Sent follow-up", callback_data=cb("a", "fu", t)),
             ],
             [
-                Btn("Reply >", callback_data=cb("m", "reply", t, r, k)),
-                Btn("Reminder >", callback_data=cb("m", "rem", t, r, k)),
+                Btn("Reply >", callback_data=cb("m", "reply", t)),
+                Btn("Reminder >", callback_data=cb("m", "rem", t)),
             ],
             [
-                Btn("Priority >", callback_data=cb("m", "prio", t, r, k)),
-                Btn("Application >", callback_data=cb("m", "app", t, r, k)),
+                Btn("Priority >", callback_data=cb("m", "prio", t)),
+                Btn("Application >", callback_data=cb("m", "app", t)),
             ],
             [
-                Btn("Add note", callback_data=cb("n", t, r, k)),
-                Btn("Draft email >", callback_data=cb("m", "draft", t, r, k)),
+                Btn("Add note", callback_data=cb("n", t)),
+                Btn("Draft email >", callback_data=cb("m", "draft", t)),
+            ],
+            [
+                Btn("Public page", callback_data=cb("p", p.pid)),
+                Btn("Stop tracking", callback_data=cb("m", "del", t)),
             ],
         ]
     )
 
 
 def menu_keyboard(menu: str, p: Professor) -> Markup:
-    t, r, k = ref(p)
-    back = [Btn("< Back", callback_data=cb("m", "main", t, r, k))]
+    t = p.tid
+    back = [Btn("< Back", callback_data=cb("m", "main", t))]
 
     def a(label: str, code: str, arg: object | None = None) -> Btn:
-        parts = ["a", code, t, r, k] + ([arg] if arg is not None else [])
+        parts = ["a", code, t] + ([arg] if arg is not None else [])
         return Btn(label, callback_data=cb(*parts))
 
     if menu == "reply":
@@ -71,6 +78,8 @@ def menu_keyboard(menu: str, p: Professor) -> Markup:
         rows = [
             [a("Select: Yes", "se", "y"), a("Maybe", "se", "m"), a("No", "se", "n")],
             [a("High", "pr", "h"), a("Medium", "pr", "m"), a("Low", "pr", "l")],
+            [a(f"Fit {n}", "fs", n) for n in (5, 6, 7)],
+            [a(f"Fit {n}", "fs", n) for n in (8, 9, 10)],
         ]
     elif menu == "app":
         withdrawn = S.APP_STATUSES.index("Withdrawn")
@@ -83,18 +92,20 @@ def menu_keyboard(menu: str, p: Professor) -> Markup:
     elif menu == "draft":
         rows = [
             [
-                Btn("First contact", callback_data=cb("d", "first", t, r, k)),
-                Btn("Follow-up", callback_data=cb("d", "follow", t, r, k)),
-                Btn("Thank you", callback_data=cb("d", "thanks", t, r, k)),
+                Btn("First contact", callback_data=cb("d", "first", t)),
+                Btn("Follow-up", callback_data=cb("d", "follow", t)),
+                Btn("Thank you", callback_data=cb("d", "thanks", t)),
             ],
         ]
+    elif menu == "del":
+        rows = [[Btn("Yes, remove from my list", callback_data=cb("x", t, "y"))]]
     else:
         return card_keyboard(p)
     return Markup([*rows, back])
 
 
 def open_buttons(profs: list[Professor]) -> list[list[Btn]]:
-    return [[Btn(button_label(p), callback_data=cb("c", *ref(p)))] for p in profs]
+    return [[Btn(button_label(p), callback_data=cb("c", p.tid))] for p in profs]
 
 
 def list_keyboard(profs: list[Professor], flt: str, page: int, pages: int) -> Markup:
@@ -106,4 +117,34 @@ def list_keyboard(profs: list[Professor], flt: str, page: int, pages: int) -> Ma
         nav.append(Btn("Next >", callback_data=cb("l", flt, page + 1)))
     if nav:
         rows.append(nav)
+    return Markup(rows)
+
+
+def hit_buttons(hits: list[dict]) -> list[list[Btn]]:
+    rows = []
+    for h in hits:
+        mark = " (tracked)" if h.get("tracked") else (" (pending)" if h["status"] == "pending" else "")
+        label = f"{h['name']}, {h['university']}{mark}"
+        rows.append([Btn(label if len(label) <= 48 else label[:47] + "…", callback_data=cb("p", h["id"]))])
+    return rows
+
+
+def public_keyboard(view: dict) -> Markup:
+    pid = view["id"]
+    tracked = {t["track"]: t["tid"] for t in view["tracked"]}
+    rows = []
+    track_row = []
+    for code, label in (("M", "Master's"), ("D", "Doctorate")):
+        if code in tracked:
+            track_row.append(Btn(f"Open my {label} card", callback_data=cb("c", tracked[code])))
+        else:
+            track_row.append(Btn(f"Track for {label}", callback_data=cb("t", pid, code)))
+    rows.append(track_row)
+    if view["status"] == "approved":
+        rows.append(
+            [
+                Btn("Suggest a correction", callback_data=cb("e", pid)),
+                Btn("Report a problem", callback_data=cb("rp", pid)),
+            ]
+        )
     return Markup(rows)

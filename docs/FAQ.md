@@ -1,39 +1,48 @@
 # FAQ
 
-**Do I need the Apps Script?**
-No. The bot works with the plain Google Sheet. The script adds optional in-sheet helpers.
+**Can other users see my notes and statuses?**
+No. They are in your private tracking, scoped to your account. Only the shared facts about a professor are
+public. See [PRIVACY.md](PRIVACY.md).
 
-**Can I use my own sheet instead of the template?**
-Yes, if it has `Master's` and/or `Doctorate's` tabs, a header row containing `Professor Name`, and
-the required columns listed in [SHEET_SCHEMA.md](SHEET_SCHEMA.md). `/connect` tells you what is
-missing.
+**Why do my new professors need approval?**
+Everyone relies on the shared catalog, so wrong or duplicate entries would hurt everyone. Until approval an
+entry is usable by you (you can track it and get reminders) but invisible to others.
+
+**How long does approval take?**
+It depends on the moderators of the bot you use. If you run the bot yourself, you are the moderator.
+
+**Why was my entry rejected?**
+You get a reason (duplicate, incorrect information, out of scope, spam). Anything you tracked privately
+stays in your list. Fix the problem and add it again, or `/find` the existing entry and track that.
+
+**Why can't I see a professor's email?**
+Emails are public only after a moderator verifies them against a source page. Suggest the email with a
+source link through *Suggest a correction*.
+
+**Can I track the same professor for Master's and PhD?**
+Yes. Each degree is tracked separately.
 
 **Does it fetch citations or Google Scholar data?**
-No. Google Scholar has no supported API and scraping it is unreliable and against its terms. Enter
-numbers by hand, or fill them from a licensed or public source such as Semantic Scholar in your own
-tooling. The bot reads whatever is in the sheet.
+No. Google Scholar has no supported API and scraping it is unreliable and against its terms. Anyone can
+suggest metrics with a source link and a moderator confirms them.
 
 **Does it send emails to professors?**
 Never. It produces drafts for you to personalise and send from your own email.
 
-**Can two people share one sheet?**
-Yes. Both connect the same link. Both get digests. Avoid editing the same row at the same moment.
+**I used the spreadsheet version. Can I move over?**
+Yes. Download your sheet as xlsx and send it with `/import`. See [IMPORT_EXPORT.md](IMPORT_EXPORT.md).
 
-**Why a service account instead of "Sign in with Google"?**
-It keeps the bot small and simple: no web server, no OAuth redirect, no stored user tokens. The
-trade-off is that users share the sheet with the bot's email. See [PRIVACY.md](PRIVACY.md).
-
-**Can I change the 7 day reminder default?**
-The Contacted and Follow-up buttons use 7 days (`DEFAULT_REMINDER_DAYS` in `bot/actions.py`). Use
-the Reminder button for other intervals.
+**Can I use it as a group, for example a study group?**
+Everyone has a private tracker but shares the catalog, so a group naturally benefits from each other's
+additions. Shared boards are on the [roadmap](ROADMAP.md).
 
 **Does it support Persian or other languages?**
-The interface is English for now. Names, notes and universities in any language work fine. Persian
-translation is on the [roadmap](ROADMAP.md).
+The interface is English for now. Names, notes and universities in any language work. Persian translation is
+on the [roadmap](ROADMAP.md).
 
-**Is it free to run?**
-Telegram and the Google Sheets API are free for this usage. You only pay if you rent a server.
+**How do I run my own copy?**
+[SETUP.md](SETUP.md). You become the admin and decide who may sign up.
 
 **Where do I report a bug?**
-[Open an issue](https://github.com/eulercodes/DaneshvarBot/issues/new/choose). Security problems go
-through the private advisory link in [SECURITY.md](../SECURITY.md).
+[Open an issue](https://github.com/eulercodes/DaneshvarBot/issues/new/choose). Security problems go through
+the private advisory link in [SECURITY.md](../SECURITY.md).

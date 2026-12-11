@@ -105,6 +105,10 @@ def set_priority(prof: Professor, today: date, value: str) -> dict[str, str]:
     return {S.COL_PRIORITY: value}
 
 
+def set_fit(prof: Professor, today: date, score: int) -> dict[str, str]:
+    return {S.COL_FIT: str(max(0, min(10, int(score))))}
+
+
 def submitted(prof: Professor, today: date) -> dict[str, str]:
     return {
         S.COL_SUBMITTED: "Yes",
@@ -148,6 +152,7 @@ ACTIONS: dict[str, Callable[..., dict[str, str]]] = {
     "nr": clear_reminder,
     "se": set_selected,
     "pr": set_priority,
+    "fs": set_fit,
     "sb": submitted,
     "iv": interview,
     "rz": result,
@@ -171,6 +176,8 @@ def run(code: str, prof: Professor, today: date, arg: str | None) -> dict[str, s
         return fn(prof, today, PRIORITY_CODES[arg])
     if code == "rz":
         return fn(prof, today, arg)
+    if code == "fs":
+        return fn(prof, today, int(arg))
     if code == "as":
         return fn(prof, today, int(arg))
     return fn(prof, today)

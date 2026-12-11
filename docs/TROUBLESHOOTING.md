@@ -1,22 +1,27 @@
 # Troubleshooting
 
-Start with `python -m bot.doctor "<sheet link>"`. It checks credentials, access and columns.
+Start with `python -m bot.doctor` (or `docker compose exec bot python -m bot.doctor`). It checks the
+configuration, the database connection and migrations.
 
 | Symptom | Cause and fix |
 | --- | --- |
 | `Configuration error: TELEGRAM_BOT_TOKEN is not set` | Fill in `.env`, or export the variable |
-| `Service account file not found` | Set `GOOGLE_SERVICE_ACCOUNT_JSON` to the key path, or paste the JSON into `GOOGLE_SERVICE_ACCOUNT_INFO` |
-| "I cannot open that sheet" | Share the sheet with the service account email as **Editor**. Check the Google Sheets API is enabled in the project |
-| "has no Master's or Doctorate's tab" | You connected the `.xlsx` or a different file. Use the native Google Sheet made from the template |
-| "tab is missing columns: ..." | A required header was renamed or deleted. Restore it, see [SHEET_SCHEMA.md](SHEET_SCHEMA.md) |
-| "no empty rows left" | All 300 pre-built rows are used. Insert rows above the last row and copy formulas down |
-| "That row changed since the message was sent" | You sorted or edited the sheet. Open the professor again with `/find` |
-| "Google is rate limiting requests" | Wait a minute. Raise `CACHE_TTL_SECONDS` if it keeps happening |
-| No digest arrives | `/digest` shows the state. Digests are only sent when something needs action. Check `/timezone`. Check `/today` works |
-| Dates look wrong or reminders never fire | Date columns must hold real dates (`yyyy-mm-dd`). Text that cannot be parsed is ignored |
-| `Conflict: terminated by other getUpdates request` | Two copies of the bot are running with the same token. Stop one |
+| `DATABASE_URL is not set` | Set it, for example `postgresql://daneshvar:pw@localhost:5432/daneshvar` |
+| `ADMIN_USER_IDS is empty` | Add at least one Telegram id. Get yours from @userinfobot |
+| `cannot connect to the database` | Check the URL, that PostgreSQL is running, and that the user may create tables |
+| "Please send /start first" | Accept the rules after `/start`. Commands need an accepted account |
+| "Moderators only" or "Admins only" | You are not staff. An admin runs `/promote <your id>` |
+| "Your account is suspended" | An admin banned the account. Contact them |
+| "waiting for review" when adding | You reached `MAX_PENDING_PER_USER`. Wait for moderators, or ask an admin to raise it |
+| "submission limit" | `SUBMISSION_DAILY_LIMIT` reached for 24 hours |
+| My professor is missing from `/find` | It may be pending (only you see it, marked pending), rejected, or spelled differently. Try fewer words |
+| Moderators get no notices | Set `MOD_CHAT_ID` and make sure the bot is a member of that chat |
+| No digest arrives | `/digest` shows the state. Digests are only sent when something needs action. Check `/timezone` and try `/today` |
+| Import says "no Master's or Doctorate's tab" | Tab names must be exactly `Master's` or `Doctorate's`, with a header row containing Professor Name and University |
+| Import skipped rows | The reply lists each with a reason (missing name or university, review limit) |
+| `Conflict: terminated by other getUpdates request` | Two copies of the bot use the same token. Stop one |
 | Bot cannot reach Telegram | Set `TELEGRAM_PROXY_URL` |
-| Buttons say "Telegram rejected that message" | The message was edited elsewhere or is too old. Send the command again |
+| "Telegram rejected that message" | The message was edited elsewhere or is too old. Send the command again |
 
-Still stuck? Open an issue with the doctor output and relevant log lines (tokens are redacted, but
-check before pasting, and never paste your service account JSON).
+Still stuck? Open an issue with the doctor output and relevant log lines. Tokens and database passwords are
+redacted from logs, but check before pasting.

@@ -6,6 +6,7 @@ install:
 run:
 	python -m bot
 
+# Needs DATABASE_URL_TEST, e.g. postgresql://daneshvar:test@localhost/daneshvar_test
 test:
 	python -m pytest -q
 
@@ -17,7 +18,7 @@ format:
 
 assets:
 	python scripts/make_assets.py
+	python scripts/make_social.py
 
-# Usage: make doctor SHEET="https://docs.google.com/spreadsheets/d/..."
 doctor:
-	python -m bot.doctor "$(SHEET)"
+	python -m bot.doctor

@@ -1,79 +1,78 @@
 # Setup guide
 
-This walks the whole path from nothing to a working bot. It takes about 20 minutes.
+About 15 minutes.
 
 ## What you need
 
 - A Telegram account
-- A Google account
-- Python 3.11+ (or Docker) on any machine that can stay online. A small VPS is enough.
+- A machine that stays online: a small VPS, a home server, or your laptop to try it
+- Docker (recommended), or Python 3.11+ and PostgreSQL 14+
 
 ## 1. Create the Telegram bot
 
-Follow [TELEGRAM_BOT_SETUP.md](TELEGRAM_BOT_SETUP.md). You end with a token like
-`123456789:AA...`. Treat it like a password.
+Follow [TELEGRAM_BOT_SETUP.md](TELEGRAM_BOT_SETUP.md). You end with a token like `123456789:AA...`.
+Treat it like a password.
 
-## 2. Create the Google service account
+## 2. Find your Telegram id
 
-Follow [GOOGLE_SHEETS_SETUP.md](GOOGLE_SHEETS_SETUP.md). You end with a JSON key file and an email
-address like `daneshvar@your-project.iam.gserviceaccount.com`.
+Message [@userinfobot](https://t.me/userinfobot). The number it replies with goes into `ADMIN_USER_IDS`.
+Admins can approve submissions and appoint moderators. At least one is required because every new
+professor, university and correction is reviewed before it becomes public.
 
-## 3. Install and configure
+## 3a. Docker
 
 ```bash
 git clone https://github.com/eulercodes/DaneshvarBot.git
 cd DaneshvarBot
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edit `.env`:
-
-```
-TELEGRAM_BOT_TOKEN=123456789:AA...
-GOOGLE_SERVICE_ACCOUNT_JSON=service_account.json
-```
-
-Put the downloaded key next to it as `service_account.json`.
-
-For a **private** bot (just you), also set `ALLOWED_USER_IDS` to your Telegram numeric id. You can
-find it by messaging [@userinfobot](https://t.me/userinfobot).
-
-## 4. Prepare your sheet
-
-1. Upload `template/Daneshvar.xlsx` to Google Drive.
-2. Open it and choose **File > Save as Google Sheets**. The bot cannot read `.xlsx` files, only
-   native Google Sheets.
-3. Click **Share** and add the service account email as **Editor**.
-4. Copy the sheet URL.
-
-## 5. Check the connection
+Edit `.env`: set `TELEGRAM_BOT_TOKEN`, `ADMIN_USER_IDS` and `POSTGRES_PASSWORD` (choose a long random
+value). Then:
 
 ```bash
-python -m bot.doctor "https://docs.google.com/spreadsheets/d/<id>/edit"
+docker compose up -d --build
+docker compose logs -f bot
 ```
 
-Expected output ends with `OK: sheet is readable and has the columns the bot needs.`
+The bot creates its tables on first start. You should see `Database migrated: [1]`.
 
-## 6. Run
+## 3b. Without Docker
 
 ```bash
+sudo apt install postgresql
+sudo -u postgres psql -c "CREATE USER daneshvar WITH PASSWORD 'choose-a-password';"
+sudo -u postgres psql -c "CREATE DATABASE daneshvar OWNER daneshvar;"
+
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env     # set TELEGRAM_BOT_TOKEN, DATABASE_URL, ADMIN_USER_IDS
+set -a; source .env; set +a
+python -m bot.doctor     # checks configuration and the database
 python -m bot
 ```
 
-Open your bot in Telegram, send `/start`, and paste the sheet link. Then try `/add`.
+## 4. First run
 
-To keep it running after you close the terminal, use Docker or systemd:
-[DEPLOYMENT.md](DEPLOYMENT.md).
+1. Open your bot in Telegram and send `/start`. Read and accept the rules.
+2. `/add` a professor and walk through the questions. As an admin your entries are approved
+   immediately.
+3. From another account, `/find` that professor and tap **Track**. This is what your users will see.
+4. As a regular user `/add` something new, then approve it from your admin account with `/queue`.
 
-## 7. Optional: Apps Script
+## 5. Choose how open the bot is
 
-`template/Daneshvar.gs` adds in-sheet helpers (duplicate checks, URL cleanup). Instructions are in
-`template/README.txt`. The bot works without it.
+- **Private (friends only):** set `ALLOWED_USER_IDS=111,222` in `.env`.
+- **Public:** leave it empty. Consider `MAX_USERS`, and read [MODERATION.md](MODERATION.md) first. Appoint a
+  couple of moderators with `/promote <id or @username>` so the queue does not depend on you alone.
+- Optional: put the bot in a moderators' group and set `MOD_CHAT_ID` to get "new submission waiting"
+  notices.
 
-## Next steps
+## 6. Keep it running and backed up
 
-- Fill in the Scoring Configuration box on the Read Me tab so scores reflect your priorities.
-- Set your timezone and digest time: `/timezone Asia/Tehran`, `/digest 08:30`.
-- Invite friends: see "Hosting it for others" in the README.
+See [DEPLOYMENT.md](DEPLOYMENT.md). Back up the PostgreSQL database; it holds everything.
+
+## Coming from the spreadsheet version (v0.1)
+
+Download your Google Sheet as xlsx (File > Download > Microsoft Excel) and send it to the bot with
+`/import`. See [IMPORT_EXPORT.md](IMPORT_EXPORT.md).

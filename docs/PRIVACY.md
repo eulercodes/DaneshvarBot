@@ -1,36 +1,40 @@
 # Privacy
 
-## What the bot server stores
+## Private to you
 
-In a small SQLite file (`DATABASE_PATH`):
+Your tracking of each professor: selection, priority, scores, contact and reply dates, reminders,
+follow-ups, notes, deadlines, application status, score weights, digest settings. Other users cannot
+reach it. Moderators and admins have no bot command that shows it.
 
-- Your Telegram user id and chat id
-- The id of your Google Sheet
-- Your timezone and digest settings
+## Public after review
 
-## What it does not store
+Universities and professors: name, title, department, research area and keywords, public profile, lab and
+Scholar links, metrics and funding facts, and professor emails that a moderator verified against a source
+page. These are public information about professors, collected once for everyone's benefit.
 
-Professor names, emails, notes, scores and everything else in your sheet. The bot reads these when
-you use a command (and for your daily digest), keeps them in memory for up to `CACHE_TTL_SECONDS`,
-and does not write them to disk or logs.
+Before approval, an entry is visible only to the person who submitted it and anyone who tracks it.
+Your Telegram id and username are never shown to other users. Moderators and admins see who submitted a
+queue item so they can follow up on abuse.
 
-## Logs
+## What the server stores about you
 
-Logs contain event types and error messages. Telegram tokens are redacted automatically. Message
-text and sheet contents are not logged.
+Telegram user id, chat id, username (so admins can find accounts), timezone, digest settings, consent
+time, and your private tracking data. Nothing is sold, shared or sent to third parties. The bot calls no
+external service other than Telegram.
 
-## Who can see your sheet
+## Who could technically see everything
 
-You, anyone you share it with, and the bot's Google service account. In a hosted (public) bot, the
-person running the server controls that service account and could technically read every sheet
-shared with it. Only connect a sheet to a bot run by someone you trust, or run your own copy.
+Whoever operates the server and database can read all stored data directly in PostgreSQL. The bot does
+not encrypt tracking data at rest. Therefore: only use a bot run by someone you trust, or run your own
+copy. Operators should restrict database access, encrypt disks and backups, and keep backups private.
 
 ## Deleting your data
 
-Send `/disconnect`. This removes your row from the database and stops your digest. Your sheet is not
-touched. To fully cut access, also remove the service account from the sheet's sharing settings.
+`/delete_account` removes your account and all your private tracking data immediately. Catalog entries you
+submitted stay, with the link to you removed, so other applicants keep benefiting. `/export` first if you
+want a copy. Backups made earlier by the operator may keep older data until they expire.
 
-## Third parties
+## Logs
 
-Telegram carries your messages. Google hosts your sheet. The bot calls no other service. It does
-not scrape websites and does not send email.
+Logs contain event types and error messages. Telegram tokens and database passwords are redacted.
+Message text and tracking contents are not logged.

@@ -60,31 +60,20 @@ COL_RANK = "Rank"
 COL_AUTO_PRIORITY = "Priority (Auto)"
 
 # Doctorate sheet only.
+COL_PAPER_SCORE = "Paper Relevance Score"
+COL_LAB_URL = "Lab URL"
+COL_CITATIONS = "Citation Count"
+COL_H_INDEX = "h-index"
+COL_I10 = "i10-index"
+COL_RA = "RA"
+COL_TA = "TA"
+COL_FELLOWSHIP = "Fellowship"
+COL_POSITION = "Research Position Available"
 COL_FUNDING = "Funding Available"
 COL_FULLY_FUNDED = "Fully Funded"
 
-REQUIRED_COLUMNS = [
-    COL_UNIVERSITY,
-    COL_NAME,
-    COL_EMAIL,
-    COL_SELECTED,
-    COL_PRIORITY,
-    COL_CONTACTED,
-    COL_CONTACT_DATE,
-    COL_RESPONSE_RECEIVED,
-    COL_RESPONSE_DATE,
-    COL_RESPONSE_STATUS,
-    COL_REMINDER_NEEDED,
-    COL_REMINDER_DATE,
-    COL_FOLLOWUP_COUNT,
-    COL_LAST_FOLLOWUP,
-    COL_APP_STATUS,
-    COL_DEADLINE,
-    COL_SUBMITTED,
-    COL_SUBMISSION_DATE,
-    COL_NOTES,
-    COL_UPDATED,
-]
+# Minimum columns an imported file must have.
+REQUIRED_COLUMNS = [COL_NAME, COL_UNIVERSITY]
 
 ENGINEERING_FIELDS = ["CE", "EE", "CE / EE", "Other"]
 PRIORITIES = ["High", "Medium", "Low"]

@@ -114,20 +114,20 @@ def make_banner(w=1280, h=320, name="banner.png", big=False):
     text(d, (tx, ty), "Daneshvar", font(FONT_BOLD, 64 if not big else 76), WHITE)
     text(d, (tx + 4, ty + 82), "Telegram bot for grad applications", font(FONT, 24), MUTED)
     if big:
-        text(d, (tx + 4, ty + 118), "Professors, outreach and deadlines,", font(FONT, 18), MUTED)
-        text(d, (tx + 4, ty + 144), "kept in your own Google Sheet.", font(FONT, 18), MUTED)
-        chips(d, tx + 4, ty + 196, ["Telegram", "Google Sheets", "Self-hosted", "MIT"])
+        text(d, (tx + 4, ty + 118), "Professors, outreach and deadlines:", font(FONT, 18), MUTED)
+        text(d, (tx + 4, ty + 144), "a shared catalog, a private tracker.", font(FONT, 18), MUTED)
+        chips(d, tx + 4, ty + 196, ["Telegram", "PostgreSQL", "Self-hosted", "MIT"])
         digest_card(d, 850, 170, 380, 300)
         text(d, (tx + 4, h - 60), "github.com/eulercodes/DaneshvarBot", font(MONO, 18), TEAL)
     else:
         text(
             d,
             (tx + 4, ty + 118),
-            "Track professors, outreach and deadlines in your own Google Sheet.",
+            "Track professors, outreach and deadlines: shared catalog, private tracker.",
             font(FONT, 18),
             MUTED,
         )
-        chips(d, tx + 4, ty + 168, ["Telegram", "Google Sheets", "Self-hosted", "MIT"])
+        chips(d, tx + 4, ty + 168, ["Telegram", "PostgreSQL", "Self-hosted", "MIT"])
     out = img.resize((w, h), Image.LANCZOS)
     out.save(OUT / name, optimize=True)
 
@@ -146,6 +146,5 @@ def make_logo(size=512):
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     make_banner()
-    make_banner(1280, 640, "social-preview.png", big=True)
     make_logo()
     print("assets written to", OUT)

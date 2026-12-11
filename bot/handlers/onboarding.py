@@ -1,4 +1,4 @@
-"""/start, /help, /connect, /disconnect, /privacy and the free-text dispatcher."""
+"""/start (sign-up), consent, help, privacy, settings and account deletion."""
 
 from __future__ import annotations
 
@@ -7,143 +7,133 @@ from telegram import InlineKeyboardMarkup as Markup
 from telegram import Update
 from telegram.constants import ParseMode
 
-from .. import actions
-from ..formatting import card, e
+from .. import actions, scoring
+from ..formatting import card
 from ..keyboards import card_keyboard
 from ..scheduler import schedule_user
 from ..services import valid_timezone
-from ..sheets import extract_sheet_id
-from .common import Ctx, connected, guarded, reply, svc
+from .common import Ctx, guard, reply, svc
 
 HELP = (
-    "<b>Daneshvar</b> keeps your professor outreach and grad applications in your own "
-    "Google Sheet and nudges you when something needs attention.\n\n"
+    "<b>Daneshvar</b> helps you track professors, outreach and deadlines for grad applications. "
+    "Your notes, statuses and reminders are private to you. Professors and universities live in a "
+    "shared catalog that everyone benefits from.\n\n"
     "<b>Daily use</b>\n"
-    "/add - add a professor in a few taps\n"
-    "/find &lt;text&gt; - search name, university, country, area\n"
-    "/list - browse by status (selected, waiting, reminders, ...)\n"
-    "/top - best matches by Overall Score\n"
+    "/find &lt;text&gt; - search the catalog (name, university, country, topic)\n"
+    "/add - add a professor the catalog does not have yet\n"
+    "/list - your professors by status\n"
     "/today - what needs attention now\n"
-    "/deadlines - upcoming application deadlines\n"
-    "/stats - overview of your pipeline\n\n"
-    "<b>Setup</b>\n"
-    "/connect - link your Google Sheet\n"
+    "/top - your best matches by score\n"
+    "/deadlines - upcoming deadlines\n"
+    "/stats - your pipeline overview\n\n"
+    "<b>Your data</b>\n"
+    "/export - download everything as xlsx\n"
+    "/import - bring in a Daneshvar sheet (xlsx or csv)\n"
+    "/weights - tune how scores are calculated\n"
     "/digest - daily digest on/off or time (e.g. /digest 08:30)\n"
     "/timezone - e.g. /timezone Asia/Tehran\n"
-    "/disconnect - forget your sheet and settings\n"
-    "/privacy - what this bot stores"
+    "/delete_account - erase all your private data\n"
+    "/privacy - what is stored and who sees it"
+)
+
+CONSENT = (
+    "<b>Welcome to Daneshvar</b>\n\n"
+    "Before you start, three things:\n"
+    "1. <b>Private:</b> your statuses, notes, scores, reminders and deadlines are visible only to you.\n"
+    "2. <b>Shared catalog:</b> universities and professors you add are reviewed by moderators and then "
+    "visible to everyone. Add only public information, with a source for emails. Your Telegram id is "
+    "never shown to other users.\n"
+    "3. <b>Your choice:</b> /export downloads your data and /delete_account erases it.\n\n"
+    "Details: /privacy"
+)
+
+PRIVACY = (
+    "<b>Private (only you)</b>\n"
+    "Your tracking of each professor: selection, priority, scores, contact and reply dates, reminders, "
+    "notes, deadlines, application status, settings. Moderators and admins do not browse this data.\n\n"
+    "<b>Public (everyone, after review)</b>\n"
+    "Universities and professors: names, department, research area, public profile links, metrics and "
+    "funding facts, and emails that a moderator verified against a source page. Submitters are not "
+    "shown to other users.\n\n"
+    "<b>What the bot stores about you</b>\n"
+    "Telegram user id, chat id, username (so admins can find accounts), timezone, digest settings, and "
+    "your private tracking data. Nothing is sold or shared.\n\n"
+    "<b>Deleting</b>\n"
+    "/delete_account removes your account and all private data. Catalog entries you submitted stay, "
+    "anonymised, so others keep benefiting."
 )
 
 
-def connect_text(email: str) -> str:
-    return (
-        "<b>Connect your sheet</b>\n"
-        "1. Get the Daneshvar template (link in the project README) and open it as a "
-        "Google Sheet.\n"
-        "2. Click Share and add this address as <b>Editor</b>:\n"
-        f"<code>{e(email)}</code>\n"
-        "3. Send me the sheet link (or /connect &lt;link&gt;).\n\n"
-        "The sheet stays yours. I only edit input cells, never your formulas."
-    )
-
-
-@guarded
-async def start(update: Update, context: Ctx):
+@guard(consent=False)
+async def start(update: Update, context: Ctx, user):
     s = svc(context)
-    uid = update.effective_user.id
-    user = s.store.get(uid)
+    tg = update.effective_user
+    if user is None and s.config.max_users and await s.repo.count_users() >= s.config.max_users:
+        await reply(update, "This bot has reached its user limit. Please try again later.")
+        return
+    cfg = s.config
+    user = await s.repo.upsert_user(
+        tg.id,
+        update.effective_chat.id,
+        tg.username,
+        cfg.default_timezone,
+        cfg.default_digest_time.hour,
+        cfg.default_digest_time.minute,
+    )
+    if user.banned:
+        await reply(update, "Your account is suspended.")
+        return
+    if not user.consented:
+        kb = Markup([[Btn("I agree, continue", callback_data="consent:yes")]])
+        await reply(update, CONSENT, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
+    await reply(update, HELP, parse_mode=ParseMode.HTML)
+
+
+@guard(consent=False)
+async def consent_cb(update: Update, context: Ctx, user):
+    s = svc(context)
     if user is None:
-        if s.config.max_users and s.store.count() >= s.config.max_users:
-            await reply(update, "This bot has reached its user limit. Please try again later.")
-            return
-        cfg = s.config
-        user = s.store.upsert(
-            uid,
-            update.effective_chat.id,
-            cfg.default_timezone,
-            cfg.default_digest_time.hour,
-            cfg.default_digest_time.minute,
-        )
-    await reply(update, HELP, parse_mode=ParseMode.HTML)
-    if not user.sheet_id:
-        await reply(update, connect_text(s.config.service_account_email), parse_mode=ParseMode.HTML)
-        context.user_data["awaiting_sheet"] = True
-
-
-@guarded
-async def help_cmd(update: Update, context: Ctx):
-    await reply(update, HELP, parse_mode=ParseMode.HTML)
-
-
-@guarded
-async def connect(update: Update, context: Ctx):
-    s = svc(context)
-    uid = update.effective_user.id
-    if s.store.get(uid) is None:
-        await start(update, context)
+        await update.callback_query.answer("Send /start first")
         return
-    if context.args:
-        await _do_connect(update, context, " ".join(context.args))
-        return
-    context.user_data["awaiting_sheet"] = True
-    await reply(update, connect_text(s.config.service_account_email), parse_mode=ParseMode.HTML)
-
-
-async def _do_connect(update: Update, context: Ctx, text: str):
-    s = svc(context)
-    uid = update.effective_user.id
-    sheet_id = extract_sheet_id(text)
-    if not sheet_id:
-        await reply(
-            update, "That does not look like a Google Sheets link. Send the full URL from your browser."
-        )
-        return
-    await reply(update, "Checking your sheet...")
-    counts = await s.run(s.connect_sync, uid, sheet_id)
-    s.store.set_sheet(uid, sheet_id)
-    context.user_data.pop("awaiting_sheet", None)
-    user = s.store.get(uid)
+    await s.repo.update_user(user.id, consented_at=True)
+    user = await s.repo.get_user(user.id)
     schedule_user(context.application.job_queue, s, user)
-    summary = (
-        ", ".join(
-            f"{n} in {'Master' + chr(39) + 's' if t == 'M' else 'Doctorate'}"
-            for t, n in sorted(counts.items())
-        )
-        or "no professors yet"
-    )
+    await update.callback_query.answer("Welcome")
+    await update.callback_query.edit_message_reply_markup(None)
     await reply(
         update,
-        f"Connected. I found {summary}.\n\nTry /add, /list or /today. "
-        f"Your daily digest is on at {user.digest_hour:02d}:{user.digest_minute:02d} "
-        f"({user.timezone}); change it with /digest and /timezone.",
+        HELP + "\n\nA good first step: /find a professor, or /add one. "
+        "If you already keep a Daneshvar sheet, use /import.",
+        parse_mode=ParseMode.HTML,
     )
 
 
-@guarded
-async def on_text(update: Update, context: Ctx):
-    """Free text: a sheet link while connecting, or a note being dictated."""
+@guard(consent=False)
+async def help_cmd(update: Update, context: Ctx, user):
+    await reply(update, HELP, parse_mode=ParseMode.HTML)
+
+
+@guard(consent=False)
+async def privacy(update: Update, context: Ctx, user):
+    await reply(update, PRIVACY, parse_mode=ParseMode.HTML)
+
+
+@guard()
+async def on_text(update: Update, context: Ctx, user):
+    """Free text: a note being dictated, otherwise a gentle hint."""
+    s = svc(context)
     text = (update.effective_message.text or "").strip()
-    if extract_sheet_id(text) and (context.user_data.get("awaiting_sheet") or "/spreadsheets/d/" in text):
-        await _do_connect(update, context, text)
-        return
-    if context.user_data.get("awaiting_sheet"):
-        await reply(
-            update, "That does not look like a Google Sheets link. Paste the full URL from your browser."
-        )
-        return
-    note = context.user_data.get("note_for")
-    if note:
-        track, row, key = note
-        got = await connected(update, context)
-        if got is None:
-            return
-        s, user, tracker = got
-        today = s.today_for(user)
-        prof = await s.run(tracker.get, track, row, key)
-        changes = actions.add_note(prof, today, text[:1000])
-        await s.run(tracker.update, prof, changes, today)
+    tid = context.user_data.get("note_for")
+    if tid:
+        prof = await s.repo.get_tracking(user.id, tid, user.scoring_weights)
         context.user_data.pop("note_for", None)
-        prof = await s.run(tracker.get, track, row, key)
+        if prof is None:
+            await reply(update, "That professor is no longer in your list.")
+            return
+        today = s.today_for(user)
+        await s.repo.update_tracking(user.id, tid, actions.add_note(prof, today, text[:1000]))
+        prof = await s.repo.get_tracking(user.id, tid, user.scoring_weights)
         await reply(
             update,
             "Note saved.\n\n" + card(prof, today),
@@ -152,59 +142,12 @@ async def on_text(update: Update, context: Ctx):
             disable_web_page_preview=True,
         )
         return
-    await reply(update, "I did not understand that. Send /help to see what I can do.")
+    await reply(update, "I did not understand that. Try /find <text> to search, or /help.")
 
 
-@guarded
-async def disconnect(update: Update, context: Ctx):
-    kb = Markup([[Btn("Yes, forget me", callback_data="dc:yes"), Btn("Cancel", callback_data="dc:no")]])
-    await reply(
-        update,
-        "This removes your sheet link and settings from the bot. Your sheet itself is not touched. Continue?",
-        reply_markup=kb,
-    )
-
-
-@guarded
-async def disconnect_cb(update: Update, context: Ctx):
-    q = update.callback_query
+@guard()
+async def timezone_cmd(update: Update, context: Ctx, user):
     s = svc(context)
-    if q.data == "dc:yes":
-        uid = update.effective_user.id
-        s.store.delete(uid)
-        s.cache.drop(uid)
-        for job in context.application.job_queue.get_jobs_by_name(f"digest:{uid}"):
-            job.schedule_removal()
-        await q.answer("Removed")
-        await q.edit_message_text("Done. Your link and settings were deleted. /start to set up again.")
-    else:
-        await q.answer("Cancelled")
-        await q.edit_message_text("Cancelled.")
-
-
-@guarded
-async def privacy(update: Update, context: Ctx):
-    await reply(
-        update,
-        "<b>What is stored</b>\n"
-        "Only your Telegram user id, chat id, the id of your sheet, your timezone and digest "
-        "time, kept on the bot server.\n\n"
-        "<b>What is not stored</b>\n"
-        "Professor names, emails, notes and everything else stay in your Google Sheet. The bot "
-        "reads them on demand and keeps them in memory for a few seconds.\n\n"
-        "Use /disconnect to delete your data from the bot at any time. You can also remove the "
-        "bot's access by unsharing the sheet.",
-        parse_mode=ParseMode.HTML,
-    )
-
-
-@guarded
-async def timezone_cmd(update: Update, context: Ctx):
-    s = svc(context)
-    user = s.store.get(update.effective_user.id)
-    if user is None:
-        await reply(update, "Send /start first.")
-        return
     if not context.args:
         await reply(
             update,
@@ -218,36 +161,30 @@ async def timezone_cmd(update: Update, context: Ctx):
             "Unknown timezone. Use an IANA name such as Asia/Tehran, Europe/Berlin or America/New_York.",
         )
         return
-    s.store.set_timezone(user.user_id, name)
-    schedule_user(context.application.job_queue, s, s.store.get(user.user_id))
+    await s.repo.update_user(user.id, timezone=name)
+    schedule_user(context.application.job_queue, s, await s.repo.get_user(user.id))
     await reply(update, f"Timezone set to {name}.")
 
 
-@guarded
-async def digest_cmd(update: Update, context: Ctx):
+@guard()
+async def digest_cmd(update: Update, context: Ctx, user):
     s = svc(context)
-    user = s.store.get(update.effective_user.id)
-    if user is None:
-        await reply(update, "Send /start first.")
-        return
     arg = context.args[0].lower() if context.args else ""
     if arg in {"on", "off"}:
-        s.store.set_digest_enabled(user.user_id, arg == "on")
+        await s.repo.update_user(user.id, digest_enabled=(arg == "on"))
     elif ":" in arg:
         try:
-            hh, mm = arg.split(":")
-            hh, mm = int(hh), int(mm)
+            hh, mm = (int(x) for x in arg.split(":"))
             if not (0 <= hh < 24 and 0 <= mm < 60):
                 raise ValueError
         except ValueError:
             await reply(update, "Use 24 hour time like /digest 08:30.")
             return
-        s.store.set_digest_time(user.user_id, hh, mm)
-        s.store.set_digest_enabled(user.user_id, True)
+        await s.repo.update_user(user.id, digest_hour=hh, digest_minute=mm, digest_enabled=True)
     elif arg:
         await reply(update, "Use /digest on, /digest off or /digest 08:30.")
         return
-    user = s.store.get(user.user_id)
+    user = await s.repo.get_user(user.id)
     schedule_user(context.application.job_queue, s, user)
     state = "on" if user.digest_enabled else "off"
     await reply(
@@ -255,3 +192,76 @@ async def digest_cmd(update: Update, context: Ctx):
         f"Daily digest is {state}, sent at {user.digest_hour:02d}:{user.digest_minute:02d} ({user.timezone}). "
         "It is only sent when there is something to act on.",
     )
+
+
+@guard()
+async def weights_cmd(update: Update, context: Ctx, user):
+    """/weights shows the scoring weights; /weights 30 20 20 15 15 or /weights reset changes them."""
+    s = svc(context)
+    keys = list(scoring.DEFAULT_WEIGHTS)
+    if context.args and context.args[0].lower() == "reset":
+        await s.repo.update_user(user.id, weights=None)
+        user = await s.repo.get_user(user.id)
+    elif context.args:
+        try:
+            nums = [float(x) for x in context.args]
+            if len(nums) != len(keys) or any(n < 0 for n in nums) or sum(nums) <= 0:
+                raise ValueError
+        except ValueError:
+            await reply(
+                update,
+                f"Send {len(keys)} non-negative numbers in this order: "
+                + ", ".join(scoring.WEIGHT_LABELS[k] for k in keys)
+                + ". Example: /weights 30 20 20 15 15",
+            )
+            return
+        total = sum(nums)
+        await s.repo.update_user(
+            user.id, weights={k: round(n / total, 4) for k, n in zip(keys, nums, strict=True)}
+        )
+        user = await s.repo.get_user(user.id)
+    w = user.scoring_weights
+    lines = [f"{scoring.WEIGHT_LABELS[k]}: {getattr(w, k) * 100:.0f}%" for k in keys]
+    await reply(
+        update,
+        "<b>Score weights</b>\n"
+        + "\n".join(lines)
+        + "\n\nChange: /weights 30 20 20 15 15  (order as above), "
+        "or /weights reset. Blank optional parts never lower a score.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@guard()
+async def me_cmd(update: Update, context: Ctx, user):
+    s = svc(context)
+    n = len(await s.repo.list_trackings(user.id, user.scoring_weights))
+    await reply(update, f"Role: {user.role}\nProfessors you track: {n}\nTimezone: {user.timezone}")
+
+
+@guard()
+async def delete_account(update: Update, context: Ctx, user):
+    kb = Markup(
+        [[Btn("Yes, erase everything", callback_data="dc:yes"), Btn("Cancel", callback_data="dc:no")]]
+    )
+    await reply(
+        update,
+        "This permanently deletes your account and all your private data (statuses, notes, reminders). "
+        "Catalog entries you submitted stay, anonymised. Consider /export first. Continue?",
+        reply_markup=kb,
+    )
+
+
+@guard()
+async def delete_cb(update: Update, context: Ctx, user):
+    q = update.callback_query
+    s = svc(context)
+    if q.data == "dc:yes":
+        await s.repo.delete_user(user.id)
+        for job in context.application.job_queue.get_jobs_by_name(f"digest:{user.id}"):
+            job.schedule_removal()
+        await q.answer("Deleted")
+        await q.edit_message_text("Done. Your account and private data were deleted. /start to begin again.")
+    else:
+        await q.answer("Cancelled")
+        await q.edit_message_text("Cancelled.")

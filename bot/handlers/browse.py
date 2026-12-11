@@ -1,4 +1,4 @@
-"""Read-only views: /list, /find, /top, /today, /deadlines, /stats and professor cards."""
+"""Search the public catalog and view your own lists, stats and digest."""
 
 from __future__ import annotations
 
@@ -14,13 +14,12 @@ from telegram.constants import ParseMode
 from .. import digest as dg
 from .. import schema as S
 from ..formatting import card, stats
-from ..keyboards import card_keyboard, cb, list_keyboard, open_buttons
+from ..keyboards import card_keyboard, cb, hit_buttons, list_keyboard, open_buttons
 from ..models import Professor
-from .common import Ctx, connected, guarded, reply
+from .common import Ctx, guarded, reply, svc
 
 PAGE_SIZE = 6
 
-# filter code -> (label, predicate(prof, today), sort key)
 FILTERS: dict[str, tuple[str, Callable[[Professor, date], bool], Callable[[Professor, date], object]]] = {
     "all": ("All", lambda p, t: True, lambda p, t: p.name.lower()),
     "top": ("Best score", lambda p, t: p.overall is not None, lambda p, t: -(p.overall or 0)),
@@ -55,23 +54,16 @@ FILTERS: dict[str, tuple[str, Callable[[Professor, date], bool], Callable[[Profe
 }
 
 
-def _page(profs: list[Professor], flt: str, page: int, title: str):
-    pages = max(1, math.ceil(len(profs) / PAGE_SIZE))
-    page = min(max(page, 0), pages - 1)
-    chunk = profs[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
-    head = f"<b>{title}</b>: {len(profs)} found, page {page + 1}/{pages}"
-    return head, list_keyboard(chunk, flt, page, pages)
+async def _mine(update: Update, context: Ctx, user) -> list[Professor]:
+    return await svc(context).repo.list_trackings(user.id, user.scoring_weights)
 
 
-async def _send_filtered(update: Update, context: Ctx, flt: str, page: int = 0):
-    got = await connected(update, context)
-    if got is None:
-        return
-    s, user, tracker = got
-    today = s.today_for(user)
+async def _send_filtered(update: Update, context: Ctx, user, flt: str, page: int = 0):
+    today = svc(context).today_for(user)
     label, pred, key = FILTERS[flt]
-    profs = await s.run(tracker.professors)
-    matches = sorted((p for p in profs if pred(p, today)), key=lambda p: key(p, today))
+    matches = sorted(
+        (p for p in await _mine(update, context, user) if pred(p, today)), key=lambda p: key(p, today)
+    )
     if not matches:
         text = f"Nothing under \u201c{label}\u201d right now."
         if update.callback_query:
@@ -79,7 +71,11 @@ async def _send_filtered(update: Update, context: Ctx, flt: str, page: int = 0):
         else:
             await reply(update, text)
         return
-    head, kb = _page(matches, flt, page, label)
+    pages = max(1, math.ceil(len(matches) / PAGE_SIZE))
+    page = min(max(page, 0), pages - 1)
+    chunk = matches[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+    head = f"<b>{label}</b>: {len(matches)} found, page {page + 1}/{pages}"
+    kb = list_keyboard(chunk, flt, page, pages)
     if update.callback_query:
         await update.callback_query.answer()
         await update.callback_query.edit_message_text(head, parse_mode=ParseMode.HTML, reply_markup=kb)
@@ -88,9 +84,9 @@ async def _send_filtered(update: Update, context: Ctx, flt: str, page: int = 0):
 
 
 @guarded
-async def list_cmd(update: Update, context: Ctx):
+async def list_cmd(update: Update, context: Ctx, user):
     if context.args and context.args[0].lower() in FILTERS:
-        await _send_filtered(update, context, context.args[0].lower())
+        await _send_filtered(update, context, user, context.args[0].lower())
         return
     rows, row = [], []
     for code, (label, _, _) in FILTERS.items():
@@ -104,78 +100,101 @@ async def list_cmd(update: Update, context: Ctx):
 
 
 @guarded
-async def list_cb(update: Update, context: Ctx):
+async def list_cb(update: Update, context: Ctx, user):
     _, flt, page = update.callback_query.data.split(":")
     if flt in FILTERS:
-        await _send_filtered(update, context, flt, int(page))
+        await _send_filtered(update, context, user, flt, int(page))
 
 
 @guarded
-async def top_cmd(update: Update, context: Ctx):
-    await _send_filtered(update, context, "top")
+async def top_cmd(update: Update, context: Ctx, user):
+    await _send_filtered(update, context, user, "top")
 
 
 @guarded
-async def deadlines_cmd(update: Update, context: Ctx):
-    await _send_filtered(update, context, "dead")
+async def deadlines_cmd(update: Update, context: Ctx, user):
+    await _send_filtered(update, context, user, "dead")
 
 
 @guarded
-async def find_cmd(update: Update, context: Ctx):
-    query = " ".join(context.args).strip().lower()
+async def find_cmd(update: Update, context: Ctx, user):
+    query = " ".join(context.args).strip()
     if not query:
-        await reply(update, "Usage: /find <text>, for example /find munich or /find vlsi")
+        await reply(update, "Usage: /find <text>, for example /find munich or /find vlsi germany")
         return
-    got = await connected(update, context)
-    if got is None:
+    hits = await svc(context).repo.search_professors(user.id, query, limit=10)
+    if not hits:
+        await reply(update, "No professor in the catalog matches that. You can add one with /add.")
         return
-    s, user, tracker = got
-    profs = await s.run(tracker.professors)
-    hay = (S.COL_NAME, S.COL_UNIVERSITY, S.COL_COUNTRY, S.COL_AREA, S.COL_KEYWORDS, S.COL_DEPARTMENT)
-    matches = [p for p in profs if any(query in p.get(c).lower() for c in hay)]
-    if not matches:
-        await reply(update, "No professor matches that.")
-        return
-    if len(matches) == 1:
-        await _show_card(update, matches[0], s.today_for(user))
-        return
-    matches.sort(key=lambda p, t: p.name.lower())
-    head = f"<b>{len(matches)} matches</b>" + (" (showing 8)" if len(matches) > 8 else "")
-    await reply(update, head, parse_mode=ParseMode.HTML, reply_markup=Markup(open_buttons(matches[:8])))
-
-
-async def _show_card(update: Update, prof: Professor, today: date, edit: bool = False):
-    text = card(prof, today)
-    kb = card_keyboard(prof)
-    if edit and update.callback_query:
-        await update.callback_query.edit_message_text(
-            text, parse_mode=ParseMode.HTML, reply_markup=kb, disable_web_page_preview=True
-        )
-    else:
-        await reply(update, text, parse_mode=ParseMode.HTML, reply_markup=kb, disable_web_page_preview=True)
+    head = f"<b>{len(hits)} match(es)</b>. Tap one to see it or track it."
+    await reply(update, head, parse_mode=ParseMode.HTML, reply_markup=Markup(hit_buttons(hits)))
 
 
 @guarded
-async def open_card_cb(update: Update, context: Ctx):
-    got = await connected(update, context)
-    if got is None:
+async def uni_cmd(update: Update, context: Ctx, user):
+    query = " ".join(context.args).strip()
+    if not query:
+        await reply(update, "Usage: /uni <university or country>, for example /uni tehran")
         return
-    s, user, tracker = got
-    _, track, row, key = update.callback_query.data.split(":")
-    prof = await s.run(tracker.get, track, int(row), key)
+    repo = svc(context).repo
+    unis = await repo.search_universities(user.id, query, limit=6)
+    if not unis:
+        await reply(update, "No university matches that.")
+        return
+    if len(unis) > 1:
+        rows = [[Btn(f"{u['name']} ({u['country'] or '?'})", callback_data=cb("uv", u["id"]))] for u in unis]
+        await reply(update, "Which university?", reply_markup=Markup(rows))
+        return
+    await _show_university(update, context, user, unis[0]["id"], unis[0]["name"])
+
+
+async def _show_university(update: Update, context: Ctx, user, uid: int, name: str):
+    hits = await svc(context).repo.professors_of(user.id, uid)
+    if not hits:
+        await reply(update, f"{name} has no professors in the catalog yet. Add one with /add.")
+        return
+    await reply(
+        update,
+        f"<b>{name}</b>: {len(hits)} professor(s)",
+        parse_mode=ParseMode.HTML,
+        reply_markup=Markup(hit_buttons(hits)),
+    )
+
+
+@guarded
+async def university_cb(update: Update, context: Ctx, user):
+    uid = int(update.callback_query.data.split(":")[1])
     await update.callback_query.answer()
-    await _show_card(update, prof, s.today_for(user))
+    name = await svc(context).repo.university_name(user.id, uid)
+    if name is None:
+        await reply(update, "That university is not available.")
+        return
+    await _show_university(update, context, user, uid, name)
 
 
 @guarded
-async def today_cmd(update: Update, context: Ctx):
-    got = await connected(update, context)
-    if got is None:
+async def open_card_cb(update: Update, context: Ctx, user):
+    s = svc(context)
+    tid = int(update.callback_query.data.split(":")[1])
+    prof = await s.repo.get_tracking(user.id, tid, user.scoring_weights)
+    if prof is None:
+        await update.callback_query.answer("That professor is not in your list any more.")
         return
-    s, user, tracker = got
+    await update.callback_query.answer()
+    await reply(
+        update,
+        card(prof, s.today_for(user)),
+        parse_mode=ParseMode.HTML,
+        reply_markup=card_keyboard(prof),
+        disable_web_page_preview=True,
+    )
+
+
+@guarded
+async def today_cmd(update: Update, context: Ctx, user):
+    s = svc(context)
     today = s.today_for(user)
-    profs = await s.run(tracker.professors, None, True)
-    d = dg.build(profs, today)
+    d = dg.build(await _mine(update, context, user), today)
     if d.empty:
         await reply(update, "Nothing needs attention today. Nice.")
         return
@@ -184,13 +203,9 @@ async def today_cmd(update: Update, context: Ctx):
 
 
 @guarded
-async def stats_cmd(update: Update, context: Ctx):
-    got = await connected(update, context)
-    if got is None:
-        return
-    s, user, tracker = got
-    profs = await s.run(tracker.professors, None, True)
+async def stats_cmd(update: Update, context: Ctx, user):
+    profs = await _mine(update, context, user)
     if not profs:
-        await reply(update, "No professors yet. Use /add to add the first one.")
+        await reply(update, "You are not tracking anyone yet. Use /find or /add.")
         return
-    await reply(update, stats(profs, s.today_for(user)), parse_mode=ParseMode.HTML)
+    await reply(update, stats(profs, svc(context).today_for(user)), parse_mode=ParseMode.HTML)

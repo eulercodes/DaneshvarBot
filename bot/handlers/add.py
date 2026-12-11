@@ -1,8 +1,7 @@
-"""/add conversation: capture a new professor in a few steps."""
+"""/add conversation: add a professor to the shared catalog (after review) and track it."""
 
 from __future__ import annotations
 
-import re
 import warnings
 
 from telegram import InlineKeyboardButton as Btn
@@ -17,138 +16,259 @@ from telegram.ext import (
     filters,
 )
 
-from .. import schema as S
+from .. import validation as V
 from ..formatting import card
-from ..keyboards import card_keyboard
-from ..sheets import safe_cell
-from .common import Ctx, connected, guarded, reply
+from ..keyboards import card_keyboard, cb
+from .common import Ctx, guard, reply, svc
+from .moderation import announce_submission
 
-TRACK, NAME, UNI, COUNTRY, FIELD, EMAIL, AREA = range(7)
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+TRACK, UNI, UNI_PICK, COUNTRY, NAME, SIMILAR, FIELD, AREA, PROFILE, EMAIL, SOURCE = range(11)
 FIELD_CODES = {"ce": "CE", "ee": "EE", "both": "CE / EE", "other": "Other"}
-SKIP_HINT = "Send /skip to leave it blank."
+SKIP = "Send /skip to leave it blank."
 
 
-@guarded
-async def start_add(update: Update, context: Ctx):
-    if await connected(update, context) is None:
-        return ConversationHandler.END
+def _d(context: Ctx) -> dict:
+    return context.user_data.setdefault("add", {})
+
+
+@guard()
+async def start_add(update: Update, context: Ctx, user):
     context.user_data["add"] = {}
     kb = Markup([[Btn("Master's", callback_data="addt:M"), Btn("Doctorate", callback_data="addt:D")]])
-    await reply(update, "Which track is this professor for? (/cancel to stop)", reply_markup=kb)
+    await reply(
+        update,
+        "Let's add a professor. First, check /find in case they are already in the catalog.\n"
+        "Which degree are you tracking them for? (/cancel to stop)",
+        reply_markup=kb,
+    )
     return TRACK
 
 
-@guarded
-async def got_track(update: Update, context: Ctx):
+@guard()
+async def got_track(update: Update, context: Ctx, user):
     q = update.callback_query
-    context.user_data["add"]["track"] = q.data.split(":")[1]
+    _d(context)["track"] = q.data.split(":")[1]
     await q.answer()
-    await q.edit_message_text("Professor's full name?")
-    return NAME
-
-
-def _text(update: Update, limit: int = 160) -> str:
-    return safe_cell((update.effective_message.text or "").strip()[:limit])
-
-
-@guarded
-async def got_name(update: Update, context: Ctx):
-    name = _text(update, 120)
-    if len(name) < 2:
-        await reply(update, "Please send the professor's name.")
-        return NAME
-    context.user_data["add"]["name"] = name
-    await reply(update, "University?")
+    await q.edit_message_text("Which university? Send its name.")
     return UNI
 
 
-@guarded
-async def got_uni(update: Update, context: Ctx):
-    uni = _text(update)
-    if not uni:
+@guard()
+async def got_uni(update: Update, context: Ctx, user):
+    name = V.text(update.effective_message.text, 160)
+    if len(name) < 2:
         await reply(update, "Please send the university name.")
         return UNI
-    context.user_data["add"]["university"] = uni
-    await reply(update, "Country?")
-    return COUNTRY
+    d = _d(context)
+    d["uni_name"] = name
+    matches = await svc(context).repo.search_universities(user.id, name)
+    if not matches:
+        await reply(update, "I do not have that university yet. Which country is it in?")
+        return COUNTRY
+    rows = [[Btn(f"{m['name']} ({m['country'] or '?'})", callback_data=cb("addu", m["id"]))] for m in matches]
+    rows.append([Btn("None of these, it is a new one", callback_data="addu:new")])
+    await reply(update, "Is it one of these?", reply_markup=Markup(rows))
+    return UNI_PICK
 
 
-@guarded
-async def got_country(update: Update, context: Ctx):
-    context.user_data["add"]["country"] = _text(update, 80)
+@guard()
+async def pick_uni(update: Update, context: Ctx, user):
+    q = update.callback_query
+    choice = q.data.split(":")[1]
+    await q.answer()
+    if choice == "new":
+        await q.edit_message_text(f"New university: {_d(context)['uni_name']}. Which country is it in?")
+        return COUNTRY
+    uid = int(choice)
+    name = await svc(context).repo.university_name(user.id, uid)
+    if name is None:
+        await q.edit_message_text("That university is not available. Start again with /add.")
+        return ConversationHandler.END
+    d = _d(context)
+    d["uni_id"], d["uni_name"] = uid, name
+    await q.edit_message_text(f"University: {name}.\nProfessor's full name?")
+    return NAME
+
+
+@guard()
+async def got_country(update: Update, context: Ctx, user):
+    country = V.text(update.effective_message.text, 80)
+    if len(country) < 2:
+        await reply(update, "Please send the country name.")
+        return COUNTRY
+    _d(context)["country"] = country
+    await reply(update, "Professor's full name?")
+    return NAME
+
+
+@guard()
+async def got_name(update: Update, context: Ctx, user):
+    name = V.text(update.effective_message.text, 120)
+    if len(name) < 3:
+        await reply(update, "Please send the professor's full name.")
+        return NAME
+    d = _d(context)
+    d["name"] = name
+    uni_id = d.get("uni_id")
+    if uni_id is not None:
+        similar = await svc(context).repo.search_professors(user.id, name, limit=5, university_id=uni_id)
+        if similar:
+            rows = [[Btn(f"Track {h['name']}", callback_data=cb("adds", h["id"]))] for h in similar]
+            rows.append([Btn("None of these, add as new", callback_data="adds:new")])
+            await reply(
+                update,
+                "Already in the catalog at that university. Is it one of these?",
+                reply_markup=Markup(rows),
+            )
+            return SIMILAR
+    return await _ask_field(update)
+
+
+@guard()
+async def pick_similar(update: Update, context: Ctx, user):
+    q = update.callback_query
+    choice = q.data.split(":")[1]
+    await q.answer()
+    if choice == "new":
+        await q.edit_message_text("Okay, adding a new entry.")
+        return await _ask_field(update)
+    s = svc(context)
+    result = await s.repo.track(user.id, int(choice), _d(context)["track"])
+    context.user_data.pop("add", None)
+    if result is None:
+        await q.edit_message_text("That entry is not available. Start again with /add.")
+        return ConversationHandler.END
+    prof = await s.repo.get_tracking(user.id, result[0], user.scoring_weights)
+    await q.edit_message_text("Added to your list from the catalog.")
+    await reply(
+        update,
+        card(prof, s.today_for(user)),
+        parse_mode=ParseMode.HTML,
+        reply_markup=card_keyboard(prof),
+        disable_web_page_preview=True,
+    )
+    return ConversationHandler.END
+
+
+async def _ask_field(update: Update):
     kb = Markup([[Btn(v, callback_data=f"addf:{k}") for k, v in FIELD_CODES.items()]])
     await reply(update, "Engineering field?", reply_markup=kb)
     return FIELD
 
 
-@guarded
-async def got_field(update: Update, context: Ctx):
+@guard()
+async def got_field(update: Update, context: Ctx, user):
     q = update.callback_query
-    context.user_data["add"]["field"] = FIELD_CODES[q.data.split(":")[1]]
+    _d(context)["field"] = FIELD_CODES[q.data.split(":")[1]]
     await q.answer()
-    await q.edit_message_text("Their email? " + SKIP_HINT)
+    await q.edit_message_text("Main research area, e.g. Embedded Systems? " + SKIP)
+    return AREA
+
+
+@guard()
+async def got_area(update: Update, context: Ctx, user):
+    _d(context)["area"] = V.text(update.effective_message.text, 120)
+    await reply(update, "Link to their official profile page? Moderators use it to check the entry. " + SKIP)
+    return PROFILE
+
+
+@guard()
+async def skip_area(update: Update, context: Ctx, user):
+    await reply(update, "Link to their official profile page? Moderators use it to check the entry. " + SKIP)
+    return PROFILE
+
+
+@guard()
+async def got_profile(update: Update, context: Ctx, user):
+    try:
+        _d(context)["profile_url"] = V.url(update.effective_message.text)
+    except ValueError as exc:
+        await reply(update, f"{exc} Send a link or /skip.")
+        return PROFILE
+    return await _ask_email(update)
+
+
+@guard()
+async def skip_profile(update: Update, context: Ctx, user):
+    return await _ask_email(update)
+
+
+async def _ask_email(update: Update):
+    await reply(update, "Their email, if it is listed publicly? " + SKIP)
     return EMAIL
 
 
-@guarded
-async def got_email(update: Update, context: Ctx):
-    text = (update.effective_message.text or "").strip()
-    if not EMAIL_RE.match(text):
-        await reply(update, "That does not look like an email address. Try again or send /skip.")
+@guard()
+async def got_email(update: Update, context: Ctx, user):
+    try:
+        _d(context)["email"] = V.email(update.effective_message.text)
+    except ValueError as exc:
+        await reply(update, f"{exc} Try again or /skip.")
         return EMAIL
-    context.user_data["add"]["email"] = text.lower()
-    await reply(update, "Main research area, e.g. Embedded Systems? " + SKIP_HINT)
-    return AREA
-
-
-@guarded
-async def skip_email(update: Update, context: Ctx):
-    await reply(update, "Main research area, e.g. Embedded Systems? " + SKIP_HINT)
-    return AREA
-
-
-@guarded
-async def got_area(update: Update, context: Ctx):
-    context.user_data["add"]["area"] = _text(update, 120)
-    return await _finish(update, context)
-
-
-@guarded
-async def skip_area(update: Update, context: Ctx):
-    return await _finish(update, context)
-
-
-async def _finish(update: Update, context: Ctx):
-    got = await connected(update, context)
-    if got is None:
-        return ConversationHandler.END
-    s, user, tracker = got
-    d = context.user_data.pop("add", {})
-    track = d.get("track", "M")
-    field = d.get("field", "")
-    fields = {
-        S.COL_NAME: d.get("name", ""),
-        S.COL_UNIVERSITY: d.get("university", ""),
-        S.COL_COUNTRY: d.get("country", ""),
-        S.COL_FIELD: field,
-        "Suggested CE/EE Classification": field,
-        S.COL_EMAIL: d.get("email", ""),
-        S.COL_AREA: d.get("area", ""),
-        S.COL_DEGREE: "PhD" if track == "D" else "Master's",
-        S.COL_SELECTED: "Not Reviewed",
-        S.COL_PRIORITY: "Not Reviewed",
-        S.COL_CONTACTED: "No",
-        S.COL_RESPONSE_RECEIVED: "Unknown",
-        S.COL_RESPONSE_STATUS: "No Contact",
-        S.COL_APP_STATUS: "Researching",
-    }
-    today = s.today_for(user)
-    prof = await s.run(tracker.add, track, fields, today)
-    prof = await s.run(tracker.get, track, prof.row, None)
     await reply(
         update,
-        "Added.\n\n" + card(prof, today),
+        "Which web page shows that email? A source lets moderators verify it so others can see it. "
+        "/skip keeps the email visible to you only.",
+    )
+    return SOURCE
+
+
+@guard()
+async def skip_email(update: Update, context: Ctx, user):
+    return await _finish(update, context, user)
+
+
+@guard()
+async def got_source(update: Update, context: Ctx, user):
+    try:
+        _d(context)["email_source_url"] = V.url(update.effective_message.text)
+    except ValueError as exc:
+        await reply(update, f"{exc} Send a link or /skip.")
+        return SOURCE
+    return await _finish(update, context, user)
+
+
+@guard()
+async def skip_source(update: Update, context: Ctx, user):
+    return await _finish(update, context, user)
+
+
+async def _finish(update: Update, context: Ctx, user):
+    s = svc(context)
+    cfg = s.config
+    d = context.user_data.pop("add", {})
+    blocked = await s.repo.submission_block(user, cfg.submission_daily_limit, cfg.max_pending_per_user)
+    if blocked:
+        await reply(update, blocked)
+        return ConversationHandler.END
+    uni_id = d.get("uni_id")
+    if uni_id is None:
+        uni_id, _ = await s.repo.create_university(user, d["uni_name"], d.get("country", ""))
+    fields = {
+        "eng_field": d.get("field"),
+        "research_area": d.get("area"),
+        "profile_url": d.get("profile_url"),
+        "email": d.get("email"),
+        "email_source_url": d.get("email_source_url"),
+    }
+    pid, created = await s.repo.create_professor(user, uni_id, d["name"], fields)
+    result = await s.repo.track(user.id, pid, d["track"])
+    if result is None:
+        await reply(update, "Something changed while you were adding this. Please try /add again.")
+        return ConversationHandler.END
+    prof = await s.repo.get_tracking(user.id, result[0], user.scoring_weights)
+    note = ""
+    if created and not user.is_staff:
+        note = (
+            "Added to your list. It is visible only to you until a moderator approves it, "
+            "then it joins the shared catalog.\n\n"
+        )
+        await announce_submission(context, "professor")
+    elif not created:
+        note = "That professor was already in the catalog, so I linked it to your list.\n\n"
+    await reply(
+        update,
+        note + card(prof, s.today_for(user)),
         parse_mode=ParseMode.HTML,
         reply_markup=card_keyboard(prof),
         disable_web_page_preview=True,
@@ -164,18 +284,22 @@ async def cancel(update: Update, context: Ctx):
 
 def handler() -> ConversationHandler:
     text = filters.TEXT & ~filters.COMMAND
-    # Buttons inside /add are tracked per user and chat, which is what we want.
     warnings.filterwarnings("ignore", message=".*per_message=False.*")
+    skip = CommandHandler("skip", skip_area)
     return ConversationHandler(
         entry_points=[CommandHandler("add", start_add)],
         states={
             TRACK: [CallbackQueryHandler(got_track, pattern=r"^addt:[MD]$")],
-            NAME: [MessageHandler(text, got_name)],
             UNI: [MessageHandler(text, got_uni)],
+            UNI_PICK: [CallbackQueryHandler(pick_uni, pattern=r"^addu:(\d+|new)$")],
             COUNTRY: [MessageHandler(text, got_country)],
+            NAME: [MessageHandler(text, got_name)],
+            SIMILAR: [CallbackQueryHandler(pick_similar, pattern=r"^adds:(\d+|new)$")],
             FIELD: [CallbackQueryHandler(got_field, pattern=r"^addf:(ce|ee|both|other)$")],
+            AREA: [MessageHandler(text, got_area), skip],
+            PROFILE: [MessageHandler(text, got_profile), CommandHandler("skip", skip_profile)],
             EMAIL: [MessageHandler(text, got_email), CommandHandler("skip", skip_email)],
-            AREA: [MessageHandler(text, got_area), CommandHandler("skip", skip_area)],
+            SOURCE: [MessageHandler(text, got_source), CommandHandler("skip", skip_source)],
         },
         fallbacks=[CommandHandler("cancel", cancel)],
         conversation_timeout=900,

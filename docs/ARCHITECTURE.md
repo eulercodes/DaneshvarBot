@@ -2,66 +2,71 @@
 
 ```mermaid
 flowchart LR
-    U[Telegram user] -->|commands, buttons| H[handlers]
+    U[Telegram users] -->|commands, buttons, files| H[handlers]
     H --> A[actions<br/>pure status logic]
-    H --> T[Tracker<br/>sheets.py]
-    T -->|batched read / write| G[(User's Google Sheet)]
-    H --> S[(SQLite<br/>user id, sheet id, settings)]
-    J[Digest scheduler] --> T
+    H --> R[Repo<br/>repo.py]
+    R --> DB[(PostgreSQL)]
+    J[Digest scheduler] --> R
     J --> D[digest.py]
     J -->|daily message| U
+    M[Moderators] -->|/queue| H
 ```
 
 ## Design principles
 
-1. **The sheet is the source of truth.** The bot keeps no professor data. It reads on demand,
-   caches for a few seconds, and writes input cells only.
-2. **Small footprint.** One batched read per tab, one batched write per action, polling instead of
-   webhooks, SQLite instead of a database server. Idles around 60 MB.
-3. **Header names, not positions.** Users can reorder and extend the sheet.
-4. **Pure logic where it matters.** Status transitions and the digest take plain objects and return
-   plain results, so they are tested without Telegram or Google.
-5. **Fail safe.** Moved rows are detected, formulas are never written, user text cannot become a
-   formula, and every handler turns errors into a short human message.
+1. **Public facts and private tracking never mix.** Catalog tables (`universities`, `professors`) hold shared,
+   reviewed facts. `trackings` holds one user's private state. Every query on `trackings` includes the
+   user id in its `WHERE` clause.
+2. **Review before publish.** User submissions are `pending` and visible only to their creator until a
+   moderator approves them. Emails become public only when verified against a source.
+3. **Small footprint.** Long polling, a pool of at most 4 connections, no background workers beyond one
+   scheduled job per user. About 60 MB for the bot.
+4. **Pure logic where it matters.** Status transitions, scoring and the digest take plain objects and
+   return plain results, so they are tested without Telegram or a database.
+5. **Fail safe.** Buttons carry only ids that are re-checked against the tapping user, user text is
+   escaped on display and neutralised on export, errors become short human messages.
 
 ## Modules
 
 | Module | Role |
 | --- | --- |
-| `bot/__main__.py` | Entry point: load config, build app, poll |
-| `bot/app.py` | Handler wiring, logging with token redaction, command list |
+| `bot/__main__.py` | Entry point |
+| `bot/app.py` | Handler wiring, command list, log redaction, pool lifecycle |
 | `bot/config.py` | Environment configuration |
-| `bot/store.py` | SQLite: users, sheet ids, timezone, digest settings |
-| `bot/services.py` | Google client, per-user tracker cache, rate limiting, timezone helpers |
-| `bot/sheets.py` | `SheetBackend` protocol, gspread backend, `Tracker` (read, find free row, update, add), formula-injection guard |
-| `bot/schema.py` | Column names and status vocabularies |
-| `bot/models.py` | `Professor`, date parsing, derived states (reminder, deadline, ages) |
-| `bot/actions.py` | Button to cell-change functions |
-| `bot/digest.py` | Builds and renders the daily digest |
-| `bot/formatting.py` | HTML cards, stats, escaping, message chunking |
-| `bot/emailtpl.py` | Email draft templates |
+| `bot/db.py` | Connection pool and the migration runner |
+| `bot/migrations/` | Numbered SQL migrations |
+| `bot/repo.py` | All SQL: users, catalog search and submission, trackings, moderation, change requests, audit |
+| `bot/colmap.py` | Maps workbook-style column names to database columns for tracked professors |
+| `bot/models.py` | `Professor` (a tracked professor as a flat record), date parsing, derived states |
+| `bot/actions.py` | Button to change functions (pure) |
+| `bot/scoring.py` | Overall score, priority, weights |
+| `bot/digest.py`, `bot/formatting.py`, `bot/emailtpl.py` | Digest, cards, email templates |
+| `bot/transfer.py` | xlsx and csv import and export |
+| `bot/validation.py`, `bot/text.py` | Input validation and name normalisation |
 | `bot/keyboards.py` | Inline keyboards and compact callback data |
 | `bot/scheduler.py` | Per-user daily digest jobs |
-| `bot/handlers/` | `onboarding`, `add` (conversation), `browse`, `card` |
-| `bot/doctor.py` | CLI setup checker |
+| `bot/handlers/` | `onboarding`, `browse`, `catalog`, `add`, `card`, `moderation`, `data`, `common` |
+| `bot/doctor.py` | Setup check (`python -m bot.doctor`) |
 
-## Callback data
+## Request path
 
-Telegram limits callback data to 64 bytes, so buttons carry `a:<action>:<track>:<row>:<key>[:<arg>]`.
-`key` is a 6 character hash of name and university. Before writing, the bot re-reads the row and
-compares the hash. A mismatch raises `RowMovedError`.
+A button tap such as `a:ct:123` goes to `card.action_cb`. The `guard` decorator checks the allow-list,
+rate limit, ban and consent, and loads the user. The handler fetches tracking 123 **for that user**
+(`WHERE t.user_id = %s AND t.id = 123`); if it is not theirs there is simply no row. `actions.contacted`
+computes the changes, `repo.update_tracking` writes them, and the card is re-rendered.
 
 ## Testing
 
-`tests/conftest.py` builds a fake spreadsheet from the real template's headers, so tests cover the
-true column set. Handler tests drive the actual handler functions with mocked Telegram objects.
-`tests/test_wiring.py` asserts every button the bot can render matches a registered handler pattern.
+Tests run against a real PostgreSQL (`DATABASE_URL_TEST`), because the privacy and moderation rules live
+in SQL. They include cross-user attack tests, and the privacy tests are mutation-checked: removing the
+user filter from a query makes them fail. Handler tests drive the real handlers with mocked Telegram
+objects, and a wiring test asserts every button the bot can render is routed to a handler.
 
 ## Adding a feature
 
-- A new button: add the cell changes to `bot/actions.py`, a button in `bot/keyboards.py`, a test,
-  and (if it has a new callback shape) check `test_wiring.py` still passes.
-- A new column: add the constant to `bot/schema.py`, add it to the template, and rely on
-  `tests/test_schema.py` to keep them aligned.
-- A new storage backend (for example Airtable): implement `titles`, `read`, `write` from
-  `SheetBackend`.
+- **A new button:** add its cell changes to `bot/actions.py`, a button in `bot/keyboards.py`, a route in
+  `bot/app.py`, and a test. `tests/test_wiring.py` fails if a button has no handler.
+- **A new tracked field:** add a column in a new migration, an entry in `bot/colmap.py`, and it flows into
+  cards, import and export.
+- **A new public field:** migration, `PUBLIC` in `bot/colmap.py`, `V.EDITABLE` in `bot/validation.py` and the
+  field map in `repo.queue_item`, so it can be corrected through review.

@@ -11,8 +11,6 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY bot ./bot
-RUN mkdir -p /app/data && chown -R daneshvar:daneshvar /app
 USER daneshvar
 
-VOLUME ["/app/data"]
 CMD ["python", "-m", "bot"]

@@ -1,42 +1,30 @@
-"""Drive the real handlers with mocked Telegram objects and a fake sheet."""
+"""Drive the real handlers with mocked Telegram objects against a real PostgreSQL."""
 
-import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from bot import schema as S
+from bot import scoring
 from bot.config import Config
 from bot.handlers import add as add_h
-from bot.handlers import browse, card, onboarding
-from bot.keyboards import ref
+from bot.handlers import browse, card, catalog, moderation, onboarding
 from bot.services import Services
-from bot.sheets import Tracker
-from bot.store import Store
 
-from .conftest import FakeBackend
+from .conftest import approved_professor
 
-UID = 42
+W = scoring.Weights()
 
 
 @pytest.fixture
-def env(tmp_path):
-    cfg = Config(
-        token="1:x", service_account_info={"client_email": "bot@p.iam"}, database_path=tmp_path / "d.db"
-    )
-    store = Store(":memory:")
-    store.upsert(UID, 1, "UTC", 8, 0)
-    store.set_sheet(UID, "sheetid")
-    svc = Services(cfg, store)
-    backend = FakeBackend()
-    tracker = Tracker(backend, ttl=0)
-    svc.cache._items[(UID, "sheetid")] = tracker
-    return SimpleNamespace(svc=svc, backend=backend, tracker=tracker)
+def env(repo):
+    cfg = Config(token="1:x", database_url="postgresql://x", admin_ids=frozenset({1}))
+    return SimpleNamespace(svc=Services(cfg, repo), repo=repo, sent=[])
 
 
-def make_update(text=None, data=None):
-    msg = SimpleNamespace(text=text, reply_text=AsyncMock())
+def update_for(uid, text=None, data=None):
+    msg = SimpleNamespace(text=text, reply_text=AsyncMock(), reply_document=AsyncMock())
     q = None
     if data is not None:
         q = SimpleNamespace(
@@ -47,137 +35,207 @@ def make_update(text=None, data=None):
             message=msg,
         )
     return SimpleNamespace(
-        effective_user=SimpleNamespace(id=UID),
-        effective_chat=SimpleNamespace(id=1),
+        effective_user=SimpleNamespace(id=uid, username=f"u{uid}"),
+        effective_chat=SimpleNamespace(id=uid * 10),
         effective_message=msg,
         callback_query=q,
     )
 
 
-def make_ctx(env, args=None):
-    app = SimpleNamespace(bot_data={"svc": env.svc}, job_queue=None)
-    return SimpleNamespace(application=app, args=args or [], user_data={})
+def ctx_for(env, args=None):
+    bot = SimpleNamespace(send_message=AsyncMock())
+    app = SimpleNamespace(
+        bot_data={"svc": env.svc},
+        job_queue=SimpleNamespace(get_jobs_by_name=lambda n: [], run_daily=lambda *a, **k: None),
+    )
+    return SimpleNamespace(application=app, args=args or [], user_data={}, bot=bot)
 
 
-def run(coro):
-    return asyncio.run(coro)
+def last_text(update):
+    target = update.callback_query.message if update.callback_query else update.effective_message
+    return target.reply_text.await_args.args[0]
 
 
-def seed(env, today, **extra):
-    return env.tracker.add("M", {S.COL_NAME: "Dr. Ada Lovelace", S.COL_UNIVERSITY: "Uni X", **extra}, today)
+async def test_signup_requires_consent(env, repo):
+    ctx = ctx_for(env)
+    upd = update_for(50)
+    await onboarding.start(upd, ctx)
+    assert "Welcome" in last_text(upd)
+    blocked = update_for(50, text="x")
+    await browse.stats_cmd(blocked, ctx)  # not consented yet
+    assert "/start" in last_text(blocked)
+    await onboarding.consent_cb(update_for(50, data="consent:yes"), ctx)
+    assert (await repo.get_user(50)).consented
+    ok = update_for(50)
+    await browse.stats_cmd(ok, ctx)
+    assert "not tracking" in last_text(ok)
 
 
-def test_contacted_button_updates_sheet_and_card(env, today, monkeypatch):
-    monkeypatch.setattr(Services, "today_for", staticmethod(lambda user: today))
-    p = seed(env, today)
-    t, r, k = ref(p)
-    upd, ctx = make_update(data=f"a:ct:{t}:{r}:{k}"), make_ctx(env)
-    run(card.action_cb(upd, ctx))
-    upd.callback_query.edit_message_text.assert_awaited()
-    row = env.tracker.get("M", r)
-    assert row.get(S.COL_CONTACTED) == "Yes" and row.get(S.COL_RESPONSE_STATUS) == "Waiting"
-    assert row.get(S.COL_REMINDER_DATE) == "2026-12-16"
+async def test_banned_and_private_mode(env, repo, admin, alice):
+    await repo.set_banned(admin.id, alice.id, True)
+    upd = update_for(alice.id)
+    await browse.stats_cmd(upd, ctx_for(env))
+    assert "suspended" in last_text(upd)
+    env.svc.config = Config(
+        token="1:x", database_url="x", admin_ids=frozenset({1}), allowed_user_ids=frozenset({7})
+    )
+    upd = update_for(99)
+    await browse.stats_cmd(upd, ctx_for(env))
+    assert "private" in last_text(upd)
 
 
-def test_reply_menu_then_positive(env, today, monkeypatch):
-    monkeypatch.setattr(Services, "today_for", staticmethod(lambda user: today))
-    p = seed(env, today)
-    t, r, k = ref(p)
-    run(card.menu_cb(make_update(data=f"m:reply:{t}:{r}:{k}"), make_ctx(env)))
-    run(card.action_cb(make_update(data=f"a:rs:{t}:{r}:{k}:pos"), make_ctx(env)))
-    assert env.tracker.get("M", r).get(S.COL_RESPONSE_STATUS) == "Positive"
+async def test_find_track_and_status_buttons(env, repo, admin, alice):
+    pid = await approved_professor(repo, admin, research_area="VLSI")
+    ctx = ctx_for(env)
+    upd = update_for(alice.id)
+    ctx.args = ["vlsi"]
+    await browse.find_cmd(upd, ctx)
+    kb = upd.effective_message.reply_text.await_args.kwargs["reply_markup"]
+    assert kb.inline_keyboard[0][0].callback_data == f"p:{pid}"
+    pub = update_for(alice.id, data=f"p:{pid}")
+    await catalog.public_cb(pub, ctx)
+    assert "Ada Lovelace" in last_text(pub)
+    trk = update_for(alice.id, data=f"t:{pid}:M")
+    await catalog.track_cb(trk, ctx)
+    tid = (await repo.list_trackings(alice.id, W))[0].tid
+    for data in (f"a:ct:{tid}", f"m:reply:{tid}", f"a:rs:{tid}:pos", f"a:fs:{tid}:9"):
+        q = update_for(alice.id, data=data)
+        await (card.menu_cb if data.startswith("m:") else card.action_cb)(q, ctx)
+    p = await repo.get_tracking(alice.id, tid, W)
+    assert p.get(S.COL_RESPONSE_STATUS) == "Positive" and p.get(S.COL_FIT) == "9"
 
 
-def test_stale_button_after_sort_is_refused(env, today):
-    p = seed(env, today)
-    t, r, k = ref(p)
-    env.backend.set_named(S.MASTERS, r, {S.COL_NAME: "Moved Row"})
-    upd = make_update(data=f"a:ct:{t}:{r}:{k}")
-    run(card.action_cb(upd, make_ctx(env)))
-    upd.callback_query.answer.assert_awaited()
-    assert "changed" in upd.callback_query.answer.await_args.args[0]
-    assert env.tracker.get("M", r, None).get(S.COL_CONTACTED) != "Yes"
+async def test_cannot_use_someone_elses_buttons(env, repo, admin, alice, bob):
+    pid = await approved_professor(repo, admin)
+    tid, _ = await repo.track(alice.id, pid, "M")
+    q = update_for(bob.id, data=f"a:ct:{tid}")
+    await card.action_cb(q, ctx_for(env))
+    q.callback_query.answer.assert_awaited()
+    assert "not in your list" in q.callback_query.answer.await_args.args[0]
+    assert (await repo.get_tracking(alice.id, tid, W)).get(S.COL_CONTACTED) == "No"
+    n = update_for(bob.id, data=f"n:{tid}")
+    await card.note_cb(n, ctx_for(env))
+    d = update_for(bob.id, data=f"d:first:{tid}")
+    await card.draft_cb(d, ctx_for(env))
+    x = update_for(bob.id, data=f"x:{tid}:y")
+    await card.untrack_cb(x, ctx_for(env))
+    assert await repo.get_tracking(alice.id, tid, W) is not None
 
 
-def test_find_single_match_opens_card(env, today, monkeypatch):
-    monkeypatch.setattr(Services, "today_for", staticmethod(lambda user: today))
-    seed(env, today, **{S.COL_AREA: "VLSI"})
-    upd = make_update()
-    run(browse.find_cmd(upd, make_ctx(env, ["vlsi"])))
-    assert "Ada Lovelace" in upd.effective_message.reply_text.await_args.args[0]
+async def test_add_flow_creates_pending_entry_and_notifies_mods(env, repo, alice):
+    env.svc.config = Config(token="1:x", database_url="x", admin_ids=frozenset({1}), mod_chat_id=-100)
+    ctx = ctx_for(env)
+    assert await add_h.start_add(update_for(alice.id), ctx) == add_h.TRACK
+    await add_h.got_track(update_for(alice.id, data="addt:D"), ctx)
+    assert await add_h.got_uni(update_for(alice.id, text="Navy Tech"), ctx) == add_h.COUNTRY
+    await add_h.got_country(update_for(alice.id, text="USA"), ctx)
+    assert await add_h.got_name(update_for(alice.id, text="Prof Grace Hopper"), ctx) == add_h.FIELD
+    await add_h.got_field(update_for(alice.id, data="addf:both"), ctx)
+    await add_h.got_area(update_for(alice.id, text="Compilers"), ctx)
+    await add_h.skip_profile(update_for(alice.id), ctx)
+    assert await add_h.got_email(update_for(alice.id, text="bad"), ctx) == add_h.EMAIL
+    assert await add_h.got_email(update_for(alice.id, text="Grace@Navy.EDU"), ctx) == add_h.SOURCE
+    done = update_for(alice.id)
+    await add_h.got_source(update_for(alice.id, text="navy.edu/grace"), ctx)
+    assert await repo.queue_count() == 1
+    ctx.bot.send_message.assert_awaited()  # moderators were pinged
+    prof = (await repo.list_trackings(alice.id, W))[0]
+    assert (
+        prof.track == "D" and prof.get(S.COL_EMAIL) == "grace@navy.edu" and prof.get(S.COL_FIELD) == "CE / EE"
+    )
+    del done
 
 
-def test_find_no_match(env, today):
-    upd = make_update()
-    run(browse.find_cmd(upd, make_ctx(env, ["zzz"])))
-    assert "No professor" in upd.effective_message.reply_text.await_args.args[0]
+async def test_add_flow_offers_existing_professor(env, repo, admin, alice):
+    await approved_professor(repo, admin, name="Dr. Ada Lovelace", uni="Uni X", country="Germany")
+    ctx = ctx_for(env)
+    await add_h.start_add(update_for(alice.id), ctx)
+    await add_h.got_track(update_for(alice.id, data="addt:M"), ctx)
+    await add_h.got_uni(update_for(alice.id, text="uni x"), ctx)
+    uid = (await repo.search_universities(alice.id, "uni x"))[0]["id"]
+    await add_h.pick_uni(update_for(alice.id, data=f"addu:{uid}"), ctx)
+    state = await add_h.got_name(update_for(alice.id, text="Ada Lovelace"), ctx)
+    assert state == add_h.SIMILAR
+    pid = (await repo.search_professors(alice.id, "ada"))[0]["id"]
+    await add_h.pick_similar(update_for(alice.id, data=f"adds:{pid}"), ctx)
+    assert (await repo.list_trackings(alice.id, W))[0].pid == pid
+    assert await repo.queue_count() == 0  # nothing new was submitted
 
 
-def test_note_flow_and_formula_safety(env, today, monkeypatch):
-    monkeypatch.setattr(Services, "today_for", staticmethod(lambda user: today))
-    p = seed(env, today)
-    ctx = make_ctx(env)
-    run(card.note_cb(make_update(data=f"n:{p.track}:{p.row}:{p.key}"), ctx))
-    run(onboarding.on_text(make_update(text='=IMPORTXML("http://evil")'), ctx))
-    notes = env.tracker.get("M", p.row).get(S.COL_NOTES)
-    assert notes.startswith("[2026-12-09] =IMPORTXML")  # date prefix keeps it text
+async def test_moderation_flow_and_notifications(env, repo, admin, alice, bob):
+    uid, _ = await repo.create_university(alice, "Uni M", "Mali")
+    pid, _ = await repo.create_professor(
+        alice, uid, "Prof Pending", {"email": "p@m.ml", "email_source_url": "https://m.ml/p"}
+    )
+    ctx = ctx_for(env)
+    denied = update_for(bob.id)
+    await moderation.queue_cmd(denied, ctx)
+    assert "Moderators only" in last_text(denied)
+    q = update_for(admin.id)
+    await moderation.queue_cmd(q, ctx)
+    assert "Prof Pending" in last_text(q) and "p@m.ml" in last_text(q)
+    ok = update_for(admin.id, data=f"q:p:{pid}:ok")
+    await moderation.queue_cb(ok, ctx)
+    assert (await repo.get_catalog_professor(bob.id, pid))["email"] == "p@m.ml"
+    sent = ctx.bot.send_message.await_args
+    assert sent.args[0] == alice.chat_id and "approved" in sent.args[1]
+    again = update_for(admin.id, data=f"q:p:{pid}:ok")
+    await moderation.queue_cb(again, ctx)
+    assert "Already handled" in again.callback_query.answer.await_args.args[0]
 
 
-def test_unauthorised_user_blocked(env, today):
-    env.svc.config = Config(token="1:x", service_account_info={}, allowed_user_ids=frozenset({1}))
-    upd = make_update()
-    run(browse.stats_cmd(upd, make_ctx(env)))
-    assert "private" in upd.effective_message.reply_text.await_args.args[0]
+async def test_rejection_notifies_with_reason(env, repo, admin, alice):
+    uid, _ = await repo.create_university(alice, "Uni R", "Rwanda")
+    pid, _ = await repo.create_professor(alice, uid, "Prof Spam", {})
+    ctx = ctx_for(env)
+    await moderation.queue_cb(update_for(admin.id, data=f"q:p:{pid}:no"), ctx)
+    await moderation.queue_cb(update_for(admin.id, data=f"qr:p:{pid}:spam"), ctx)
+    msg = ctx.bot.send_message.await_args.args[1]
+    assert "not accepted" in msg and "spam" in msg
 
 
-def test_unconnected_user_is_told_to_connect(env):
-    env.svc.store.set_sheet(UID, None)
-    upd = make_update()
-    run(browse.stats_cmd(upd, make_ctx(env)))
-    assert "/connect" in upd.effective_message.reply_text.await_args.args[0]
+async def test_admin_commands_need_admin(env, repo, admin, alice, bob):
+    ctx = ctx_for(env, [str(bob.id)])
+    nope = update_for(alice.id)
+    await moderation.promote(nope, ctx)
+    assert "Admins only" in last_text(nope)
+    ok = update_for(admin.id)
+    await moderation.promote(ok, ctx)
+    assert (await repo.get_user(bob.id)).role == "moderator"
+    await moderation.ban(update_for(admin.id), ctx_for(env, [str(bob.id), "spam"]))
+    assert (await repo.get_user(bob.id)).banned
 
 
-def test_rate_limit(env):
-    for _ in range(40):
-        assert env.svc.rate_ok(UID)
-    assert not env.svc.rate_ok(UID)
+async def test_delete_account_flow(env, repo, admin, alice):
+    pid = await approved_professor(repo, admin)
+    tid, _ = await repo.track(alice.id, pid, "M")
+    await onboarding.delete_cb(update_for(alice.id, data="dc:yes"), ctx_for(env))
+    assert await repo.get_user(alice.id) is None and await repo.get_tracking(alice.id, tid, W) is None
 
 
-def test_add_flow_end_to_end(env, today, monkeypatch):
-    monkeypatch.setattr(Services, "today_for", staticmethod(lambda user: today))
-    ctx = make_ctx(env)
-    assert run(add_h.start_add(make_update(), ctx)) == add_h.TRACK
-    run(add_h.got_track(make_update(data="addt:D"), ctx))
-    run(add_h.got_name(make_update(text="Prof Grace Hopper"), ctx))
-    run(add_h.got_uni(make_update(text="Navy Tech"), ctx))
-    run(add_h.got_country(make_update(text="USA"), ctx))
-    run(add_h.got_field(make_update(data="addf:both"), ctx))
-    assert run(add_h.got_email(make_update(text="not-an-email"), ctx)) == add_h.EMAIL
-    run(add_h.got_email(make_update(text="Grace@Navy.EDU"), ctx))
-    run(add_h.got_area(make_update(text="Compilers"), ctx))
-    prof = env.tracker.professors("D")[0]
-    assert prof.name == "Prof Grace Hopper" and prof.get(S.COL_EMAIL) == "grace@navy.edu"
-    assert prof.get(S.COL_FIELD) == "CE / EE" and prof.get(S.COL_DEGREE) == "PhD"
-    assert prof.get(S.COL_SOURCE) == "Telegram bot"
-
-
-def test_timezone_and_digest_commands(env):
-    ctx = make_ctx(env, ["Asia/Tehran"])
-    run(onboarding.timezone_cmd(make_update(), ctx))
-    assert env.svc.store.get(UID).timezone == "Asia/Tehran"
-    bad = make_update()
-    run(onboarding.timezone_cmd(bad, make_ctx(env, ["Mars/Base"])))
-    assert "Unknown timezone" in bad.effective_message.reply_text.await_args.args[0]
-    run(onboarding.digest_cmd(make_update(), make_ctx(env, ["07:45"])))
-    u = env.svc.store.get(UID)
+async def test_weights_and_digest_commands(env, repo, alice):
+    ctx = ctx_for(env, ["50", "20", "10", "10", "10"])
+    await onboarding.weights_cmd(update_for(alice.id), ctx)
+    assert (await repo.get_user(alice.id)).scoring_weights.fit == 0.5
+    bad = update_for(alice.id)
+    await onboarding.weights_cmd(bad, ctx_for(env, ["1", "2"]))
+    assert "Send 5" in last_text(bad)
+    await onboarding.weights_cmd(update_for(alice.id), ctx_for(env, ["reset"]))
+    assert (await repo.get_user(alice.id)).weights is None
+    await onboarding.digest_cmd(update_for(alice.id), ctx_for(env, ["07:45"]))
+    u = await repo.get_user(alice.id)
     assert (u.digest_hour, u.digest_minute) == (7, 45)
-    run(onboarding.digest_cmd(make_update(), make_ctx(env, ["off"])))
-    assert not env.svc.store.get(UID).digest_enabled
+    await onboarding.timezone_cmd(update_for(alice.id), ctx_for(env, ["Asia/Tehran"]))
+    assert (await repo.get_user(alice.id)).timezone == "Asia/Tehran"
 
 
-def test_disconnect_deletes_user(env):
-    upd = make_update(data="dc:yes")
-    ctx = make_ctx(env)
-    ctx.application.job_queue = SimpleNamespace(get_jobs_by_name=lambda n: [])
-    run(onboarding.disconnect_cb(upd, ctx))
-    assert env.svc.store.get(UID) is None
+async def test_change_request_conversation(env, repo, admin, alice):
+    pid = await approved_professor(repo, admin)
+    ctx = ctx_for(env)
+    assert await catalog.start_edit(update_for(alice.id, data=f"e:{pid}"), ctx) == catalog.PICK
+    await catalog.pick_field(update_for(alice.id, data="ef:h"), ctx)
+    assert await catalog.got_value(update_for(alice.id, text="lots"), ctx) == catalog.VALUE
+    assert await catalog.got_value(update_for(alice.id, text="21"), ctx) == catalog.SOURCE
+    await catalog.got_source(update_for(alice.id, text="https://scholar.example/x"), ctx)
+    item = await repo.next_queue_item()
+    assert item.kind == "c" and item.data["new_value"] == "21"

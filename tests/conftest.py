@@ -1,72 +1,72 @@
-"""Test fixtures: a fake sheet backend built from the real template's headers."""
+"""Fixtures. Repository tests run against a real PostgreSQL (set DATABASE_URL_TEST)."""
 
 from __future__ import annotations
 
+import os
 from datetime import date
-from pathlib import Path
 
-import openpyxl
 import pytest
+import pytest_asyncio
 
-from bot import schema as S
-from bot.sheets import Tracker
+from bot.db import make_pool, migrate
+from bot.repo import Repo
 
-TEMPLATE = Path(__file__).resolve().parent.parent / "template" / "Daneshvar.xlsx"
 TODAY = date(2026, 12, 9)
+DB_URL = os.environ.get("DATABASE_URL_TEST")
+needs_db = pytest.mark.skipif(not DB_URL, reason="DATABASE_URL_TEST not set")
 
-
-def template_headers(sheet: str) -> list[str]:
-    wb = openpyxl.load_workbook(TEMPLATE, read_only=True)
-    ws = wb[sheet]
-    return [c.value or "" for c in next(ws.iter_rows(min_row=2, max_row=2))]
-
-
-class FakeBackend:
-    """In-memory stand-in for a Google spreadsheet (rows 1-2 are band + header)."""
-
-    def __init__(self, free_rows: int = 5):
-        self.sheets: dict[str, list[list[str]]] = {}
-        for title in S.TRACKS.values():
-            headers = template_headers(title)
-            grid = [[""] * len(headers), list(headers)]
-            grid += [[""] * len(headers) for _ in range(free_rows)]
-            self.sheets[title] = grid
-        self.writes: list[tuple[str, list]] = []
-
-    def titles(self):
-        return list(self.sheets)
-
-    def read(self, title):
-        return [list(r) for r in self.sheets[title]]
-
-    def write(self, title, cells):
-        self.writes.append((title, list(cells)))
-        grid = self.sheets[title]
-        for r, c, v in cells:
-            grid[r - 1][c - 1] = v
-
-    # helpers for tests
-    def put(self, title, row, **values):
-        headers = self.sheets[title][1]
-        for col, val in values.items():
-            self.sheets[title][row - 1][headers.index(col.replace("_", " "))] = val
-
-    def set_named(self, title, row, mapping):
-        headers = self.sheets[title][1]
-        for col, val in mapping.items():
-            self.sheets[title][row - 1][headers.index(col)] = val
-
-
-@pytest.fixture
-def backend():
-    return FakeBackend()
-
-
-@pytest.fixture
-def tracker(backend):
-    return Tracker(backend, ttl=0)  # ttl=0: always re-read
+TABLES = "audit_log, change_requests, trackings, professors, universities, users"
 
 
 @pytest.fixture
 def today():
     return TODAY
+
+
+@pytest_asyncio.fixture
+async def pool():
+    if not DB_URL:
+        pytest.skip("DATABASE_URL_TEST not set")
+    p = make_pool(DB_URL)
+    await p.open(wait=True, timeout=10)
+    await migrate(p)
+    async with p.connection() as conn:
+        await conn.execute(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE")
+    yield p
+    await p.close()
+
+
+ADMIN_ID = 1
+
+
+@pytest_asyncio.fixture
+async def repo(pool):
+    return Repo(pool, admin_ids=frozenset({ADMIN_ID}))
+
+
+async def make_user(repo: Repo, uid: int, name: str | None = None):
+    await repo.upsert_user(uid, uid * 10, name or f"user{uid}", "UTC", 8, 0)
+    await repo.update_user(uid, consented_at=True)
+    return await repo.get_user(uid)
+
+
+@pytest_asyncio.fixture
+async def admin(repo):
+    return await make_user(repo, ADMIN_ID, "admin")
+
+
+@pytest_asyncio.fixture
+async def alice(repo):
+    return await make_user(repo, 2, "alice")
+
+
+@pytest_asyncio.fixture
+async def bob(repo):
+    return await make_user(repo, 3, "bob")
+
+
+async def approved_professor(repo, admin, name="Dr. Ada Lovelace", uni="Uni X", country="Germany", **fields):
+    """Create a professor as staff (auto-approved) and return its id."""
+    uid, _ = await repo.create_university(admin, uni, country)
+    pid, _ = await repo.create_professor(admin, uid, name, fields)
+    return pid

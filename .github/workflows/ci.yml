@@ -15,6 +15,19 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: daneshvar
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: daneshvar_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U daneshvar -d daneshvar_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL_TEST: postgresql://daneshvar:test@localhost:5432/daneshvar_test
     strategy:
       fail-fast: false
       matrix:

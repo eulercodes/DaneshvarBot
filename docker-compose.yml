@@ -1,15 +1,34 @@
 services:
-  daneshvar:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: daneshvar
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: daneshvar
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U daneshvar -d daneshvar"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Postgres tuned down for a small server
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=20"]
+    mem_limit: 200m
+
+  bot:
     build: .
     image: daneshvarbot:latest
     restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_PATH: /app/data/daneshvar.db
-      GOOGLE_SERVICE_ACCOUNT_JSON: /run/secrets/service_account.json
-    volumes:
-      - ./data:/app/data
-      - ./service_account.json:/run/secrets/service_account.json:ro
-    # The bot idles around 60 MB; this cap suits small servers.
-    mem_limit: 200m
+      DATABASE_URL: postgresql://daneshvar:${POSTGRES_PASSWORD}@db:5432/daneshvar
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 150m
     cpus: 0.25
+
+volumes:
+  pgdata:

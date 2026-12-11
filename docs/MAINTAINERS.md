@@ -2,8 +2,8 @@
 
 ## Repository settings (once)
 
-1. **About box:** description `Telegram bot to track professors, outreach and grad applications in your own Google Sheet`,
-   topics `telegram-bot`, `google-sheets`, `grad-school`, `phd`, `python`, `gspread`,
+1. **About box:** description `Telegram bot with a shared professor catalog and a private tracker for grad applications`,
+   topics `telegram-bot`, `postgresql`, `grad-school`, `phd`, `python`, `psycopg`,
    `python-telegram-bot`, `application-tracker`.
 2. **Social preview:** Settings > General > Social preview > Upload `assets/social-preview.png`
    (1280 x 640). GitHub cannot set this from a workflow.
@@ -24,7 +24,7 @@ make assets
 ## Releasing
 
 1. Update `CHANGELOG.md`: move items from Unreleased to a new version with the date.
-2. Bump the version in `bot/__init__.py`, `pyproject.toml` and `CITATION.cff`.
+2. Bump the version in `bot/__init__.py`, `pyproject.toml` and `CITATION.cff`. If the schema changed, add a new numbered file in `bot/migrations/`; never edit a released one.
 3. Commit, then tag and push:
 
    ```bash
@@ -32,7 +32,7 @@ make assets
    ```
 
 4. The **Release** workflow creates the GitHub release with notes from the changelog and attaches
-   `Daneshvar.xlsx` and `Daneshvar.gs`. The **Publish image** workflow pushes the Docker image to GHCR.
+   the `Daneshvar.xlsx` import template. The **Publish image** workflow pushes the Docker image to GHCR.
 
 ## First push
 

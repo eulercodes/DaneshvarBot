@@ -1,44 +1,46 @@
-"""Setup check: ``python -m bot.doctor <sheet link or id>``.
+"""Setup check: ``python -m bot.doctor``.
 
-Verifies the service account can open the sheet and that the tabs and columns the
-bot needs are present. Prints what is wrong in plain language.
+Verifies configuration, the database connection and migrations, and that at least one
+admin exists, then prints plain-language results.
 """
 
 from __future__ import annotations
 
+import asyncio
 import sys
 
 from .config import ConfigError, load_config
-from .services import Services
-from .sheets import TrackerError, extract_sheet_id
-from .store import Store
+from .db import make_pool, migrate
+from .repo import Repo
 
 
-def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print("Usage: python -m bot.doctor <google sheet link or id>")
-        return 2
-    sheet_id = extract_sheet_id(argv[1])
-    if not sheet_id:
-        print("That is not a Google Sheets link or id.")
-        return 2
+async def _check() -> int:
     try:
         config = load_config()
     except ConfigError as exc:
         print(f"Configuration problem: {exc}")
         return 1
-    print(f"Service account: {config.service_account_email}")
-    services = Services(config, Store(":memory:"))
+    print(f"Admins: {', '.join(str(a) for a in sorted(config.admin_ids))}")
+    print(f"Mode: {'public' if config.is_public else 'private (allow-list)'}")
+    pool = make_pool(config.database_url, 1)
     try:
-        counts = services.connect_sync(0, sheet_id)
-    except TrackerError as exc:
-        print(f"FAIL: {exc}")
+        await pool.open(wait=True, timeout=10)
+    except Exception as exc:  # noqa: BLE001
+        print(f"FAIL: cannot connect to the database ({type(exc).__name__}). Check DATABASE_URL.")
         return 1
-    print("OK: sheet is readable and has the columns the bot needs.")
-    for track, n in sorted(counts.items()):
-        print(f"  {'Master' + chr(39) + 's' if track == 'M' else 'Doctorate'}: {n} professor(s)")
+    try:
+        applied = await migrate(pool)
+        print(f"Migrations: {'applied ' + str(applied) if applied else 'up to date'}")
+        stats = await Repo(pool, config.admin_ids).stats()
+        print("OK: " + ", ".join(f"{k} {v}" for k, v in stats.items()))
+    finally:
+        await pool.close()
     return 0
 
 
+def main() -> int:
+    return asyncio.run(_check())
+
+
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv))
+    sys.exit(main())

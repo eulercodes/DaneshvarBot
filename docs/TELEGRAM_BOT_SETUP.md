@@ -16,16 +16,17 @@ In BotFather:
 
 - `/setuserpic` and upload `assets/logo.png`
 - `/setdescription` for the text new users see, for example:
-  *Track professors, outreach and deadlines for grad applications in your own Google Sheet.*
+  *A shared catalog of professors and a private tracker for your grad applications, with daily reminders.*
 - `/setabouttext` for the short profile line
 
 The bot registers its own command list when it starts, so you do not need `/setcommands`.
 
-## Private or public
+## Private or public (details in MODERATION.md)
 
 - **Private:** set `ALLOWED_USER_IDS=<your id>[,<friend id>]` in `.env`. Everyone else gets a
-  polite "this bot is private" message.
-- **Public:** leave it empty. Consider `MAX_USERS` to cap growth. Read [SECURITY.md](../SECURITY.md).
+  polite "this bot is private" message. Admins are always allowed.
+- **Public:** leave it empty. Consider `MAX_USERS` to cap growth. Read [MODERATION.md](MODERATION.md)
+  and [SECURITY.md](../SECURITY.md).
 
 ## Telegram blocked where you live
 

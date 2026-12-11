@@ -172,3 +172,52 @@ def chunk(text: str, limit: int = MAX_MESSAGE) -> list[str]:
 
 
 __all__ = ["button_label", "card", "chunk", "e", "parse_date", "short_line", "stats"]
+
+
+def _yn(label: str, value: str | None) -> str:
+    return f"{label}: {e(value)}" if value else ""
+
+
+def public_card(view: dict) -> str:
+    """The shared catalog entry. Contains no per-user data."""
+    lines = [f"<b>{e(view['name'])}</b>" + (f"  <i>{e(view['title'])}</i>" if view.get("title") else "")]
+    where = [view["university"], view.get("department"), view.get("country")]
+    lines.append(e(", ".join(w for w in where if w)))
+    meta = [m for m in (view.get("eng_field"), view.get("research_area")) if m]
+    if meta:
+        lines.append(e(" · ".join(meta)))
+    if view.get("keywords"):
+        lines.append(f"Keywords: {e(view['keywords'])}")
+    metrics = []
+    if view.get("h_index") is not None:
+        metrics.append(f"h-index {view['h_index']}")
+    if view.get("citations") is not None:
+        metrics.append(f"{view['citations']} citations")
+    if view.get("i10_index") is not None:
+        metrics.append(f"i10 {view['i10_index']}")
+    if metrics:
+        checked = view.get("metrics_checked_on")
+        lines.append(" · ".join(metrics) + (f" (checked {checked})" if checked else ""))
+    funding = [
+        _yn("funding", view.get("funding_available")),
+        _yn("fully funded", view.get("fully_funded")),
+        _yn("RA", view.get("ra")),
+        _yn("TA", view.get("ta")),
+        _yn("fellowship", view.get("fellowship")),
+        _yn("open position", view.get("position_available")),
+    ]
+    funding = [f for f in funding if f]
+    if funding:
+        lines.append("Funding (reported): " + ", ".join(funding))
+    lines.append("")
+    if view.get("email"):
+        suffix = "" if view.get("email_verified") else " (unverified, only you see this)"
+        lines.append(f"Email: {e(view['email'])}{suffix}")
+    for label, key in (("Profile", "profile_url"), ("Lab", "lab_url"), ("Scholar", "scholar_url")):
+        url = view.get(key) or ""
+        if url.startswith(("http://", "https://")):
+            lines.append(f'<a href="{escape(url, quote=True)}">{label}</a>')
+    if view["status"] == "pending":
+        lines.append("")
+        lines.append("<i>Waiting for moderator review. Only you can see this entry for now.</i>")
+    return "\n".join(lines)[:MAX_MESSAGE]
