@@ -213,6 +213,32 @@ def _jsonld_person(blobs: list[str]) -> dict:
     return {}
 
 
+SCHOLAR_HOST_RE = re.compile(r"^scholar\.google\.(?:com|[a-z]{2,3}|co\.[a-z]{2}|com\.[a-z]{2})$")
+ORCID_PATH_RE = re.compile(r"^/\d{4}-\d{4}-\d{4}-\d{3}[\dX]/?$")
+
+
+def is_scholar_url(url: str) -> bool:
+    """A Google Scholar profile link: the host itself must be scholar.google.<tld>, not just mention it."""
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower()
+    return (
+        parts.scheme in {"http", "https"}
+        and bool(SCHOLAR_HOST_RE.match(host))
+        and parts.path.startswith("/citations")
+    )
+
+
+def is_orcid_url(url: str) -> bool:
+    """An ORCID iD link: host orcid.org (or www.) and a path that is a valid iD shape."""
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower()
+    return (
+        parts.scheme in {"http", "https"}
+        and host in {"orcid.org", "www.orcid.org"}
+        and bool(ORCID_PATH_RE.match(parts.path))
+    )
+
+
 def _http(url: str, base: str) -> str:
     full = urljoin(base, url.strip())
     return full if full.startswith(("http://", "https://")) and len(full) <= 500 else ""
@@ -282,23 +308,22 @@ def parse_profile(html: str, source_url: str) -> ProfileGuess:
     guess.keywords = kws
     guess.research_area = ", ".join(kws[:2])
 
-    # links
+    # links: classify by the parsed host and path, never by a substring of the whole URL
     for href, text in c.anchors:
         url = _http(href, source_url)
         if not url:
             continue
-        low = url.lower()
-        if "scholar.google." in low and not guess.scholar_url:
+        if is_scholar_url(url) and not guess.scholar_url:
             guess.scholar_url = url
-        elif "orcid.org/" in low and not guess.orcid_url:
+        elif is_orcid_url(url) and not guess.orcid_url:
             guess.orcid_url = url
         elif LAB_TEXT_RE.search(text) and not guess.lab_url and url.rstrip("/") != source_url.rstrip("/"):
             guess.lab_url = url
     for url in person.get("sameAs") or []:
         url = _http(str(url), source_url)
-        if "scholar.google." in url.lower() and not guess.scholar_url:
+        if is_scholar_url(url) and not guess.scholar_url:
             guess.scholar_url = url
-        if "orcid.org/" in url.lower() and not guess.orcid_url:
+        if is_orcid_url(url) and not guess.orcid_url:
             guess.orcid_url = url
     return guess
 

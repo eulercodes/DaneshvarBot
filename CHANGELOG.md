@@ -6,6 +6,14 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-12
+
+### Security
+- Scholar and ORCID links found on a faculty page are now recognised by their parsed host and path
+  instead of a substring match. Before, a hostile page could plant a link such as
+  `https://evil.example/orcid.org/...` as a professor's ORCID or Scholar link in a suggestion. Resolves the five
+  CodeQL `py/incomplete-url-substring-sanitization` alerts. Added tests with spoofed hosts.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

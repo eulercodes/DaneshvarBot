@@ -1,6 +1,7 @@
 """/fetch, the prefilled /add flow and the moderator page check."""
 
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 from bot import schema as S
 from bot import scoring
@@ -93,7 +94,7 @@ async def test_prefilled_add_asks_only_what_the_page_did_not_say(repo, alice):
     prof = (await repo.list_trackings(alice.id, W))[0]
     assert prof.name == "Grace Hopper" and prof.track == "D" and prof.get(S.COL_EMAIL) == "grace@navy.edu"
     assert prof.get(S.COL_AREA) == "Compilers, Embedded systems" and prof.get(S.COL_TITLE) == "Professor"
-    assert prof.get(S.COL_SCHOLAR_URL).startswith("https://scholar.google.com")
+    assert urlsplit(prof.get(S.COL_SCHOLAR_URL)).hostname == "scholar.google.com"
     row = await repo._one(
         "SELECT email_source_url, email_verified, status FROM professors WHERE id = %s", (prof.pid,)
     )

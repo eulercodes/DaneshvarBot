@@ -1,6 +1,6 @@
 [project]
 name = "daneshvarbot"
-version = "0.3.0"
+version = "0.3.1"
 description = "Telegram bot to track professors, outreach and grad applications: a shared catalog with a private tracker per user"
 readme = "README.md"
 requires-python = ">=3.11"
