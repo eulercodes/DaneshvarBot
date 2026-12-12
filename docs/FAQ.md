@@ -46,3 +46,6 @@ on the [roadmap](ROADMAP.md).
 **Where do I report a bug?**
 [Open an issue](https://github.com/eulercodes/DaneshvarBot/issues/new/choose). Security problems go through
 the private advisory link in [SECURITY.md](../SECURITY.md).
+
+**Where is the Google Sheets version?**
+On the [`sheets-version` branch](https://github.com/eulercodes/DaneshvarBot/tree/sheets-version) (release v0.1.0). It is no longer developed. To move your data to the current version, download your sheet as xlsx and use `/import`, see [IMPORT_EXPORT.md](IMPORT_EXPORT.md).

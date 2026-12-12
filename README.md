@@ -101,6 +101,8 @@ Without Docker: install PostgreSQL, `pip install -r requirements.txt`, set `DATA
 
 Full reference: [docs/COMMANDS.md](docs/COMMANDS.md).
 
+> Looking for the Google Sheets edition? It lives on the [`sheets-version` branch](https://github.com/eulercodes/DaneshvarBot/tree/sheets-version).
+
 ## Documentation
 
 | | |
