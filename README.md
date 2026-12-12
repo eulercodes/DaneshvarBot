@@ -1,3 +1,5 @@
+> **Legacy edition.** This branch is the Google Sheets version (v0.1.x) and is no longer developed. The maintained PostgreSQL version is on [`main`](https://github.com/eulercodes/DaneshvarBot).
+
 <p align="center">
   <img src="assets/banner.png" alt="Daneshvar: Telegram bot for grad applications" width="100%">
 </p>
