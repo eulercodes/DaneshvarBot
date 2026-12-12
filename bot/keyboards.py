@@ -129,7 +129,7 @@ def hit_buttons(hits: list[dict]) -> list[list[Btn]]:
     return rows
 
 
-def public_keyboard(view: dict) -> Markup:
+def public_keyboard(view: dict, staff: bool = False, openalex: bool = False) -> Markup:
     pid = view["id"]
     tracked = {t["track"]: t["tid"] for t in view["tracked"]}
     rows = []
@@ -147,4 +147,14 @@ def public_keyboard(view: dict) -> Markup:
                 Btn("Report a problem", callback_data=cb("rp", pid)),
             ]
         )
+        if staff and openalex:
+            if view.get("openalex_id"):
+                rows.append(
+                    [
+                        Btn("Refresh from OpenAlex", callback_data=cb("oar", pid)),
+                        Btn("Unlink OpenAlex", callback_data=cb("oau", pid)),
+                    ]
+                )
+            else:
+                rows.append([Btn("Link OpenAlex author", callback_data=cb("oa", pid))])
     return Markup(rows)

@@ -21,8 +21,11 @@ erDiagram
   country (rejected rows do not count). "Dr. Ada  Lovelace" and "ada lovelace" are the same person.
 - `email` is shown to others only when `email_verified` is true, which a moderator sets after checking
   `email_source_url`. The creator always sees what they submitted.
-- Metrics (`h_index`, `citations`, `i10_index`) and funding facts are public fields changed only through
-  approved corrections.
+- Metrics (`h_index`, `citations`, `i10_index`) and funding facts are public fields. They change through
+  approved corrections or, for professors a moderator linked to OpenAlex, through the automatic refresh.
+  `metrics_source` says which (`openalex` or `user`) and `metrics_checked_on` when.
+- `papers` holds a linked professor's most cited papers, written only by the refresh job and visible
+  wherever the professor is.
 - `created_by` is nullable. Deleting a user anonymises their submissions instead of removing them.
 
 ## Private tracker (per user)

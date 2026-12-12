@@ -250,6 +250,7 @@ class Repo:
                    p.profile_url, p.lab_url, p.scholar_url,
                    CASE WHEN p.email_verified OR p.created_by = %(uid)s THEN p.email END AS email,
                    p.email_verified, p.citations, p.h_index, p.i10_index, p.metrics_checked_on,
+                   p.metrics_source, p.openalex_id,
                    p.funding_available, p.fully_funded, p.ra, p.ta, p.fellowship, p.position_available,
                    p.status, u.id AS university_id, u.name AS university, u.country, u.status AS university_status,
                    (p.created_by = %(uid)s) AS mine,
@@ -669,7 +670,7 @@ class Repo:
                     extra = ", email_source_url = %s, email_verified = %s"
                     params = [item["source_url"], bool(value and item["source_url"])]
                 elif column in {"h_index", "citations", "i10_index"}:
-                    extra = ", metrics_checked_on = %s"
+                    extra = ", metrics_checked_on = %s, metrics_source = 'user'"
                     params = [date.today()]
                 await self._exec(
                     f"UPDATE professors SET {column} = %s{extra}, updated_at = now() WHERE id = %s",
@@ -737,6 +738,84 @@ class Repo:
         if n:
             await self.audit(reviewer, "hide", "professor", pid, {"note": note} if note else None)
         return bool(n)
+
+    # ------------------------------------------------------------- OpenAlex
+    async def set_openalex(self, actor: int | None, pid: int, author, works) -> bool:
+        """Link a professor to an OpenAlex author and store its metrics and top papers."""
+        async with self.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                """
+                UPDATE professors SET openalex_id = %s, openalex_checked_at = now(),
+                    citations = COALESCE(%s, citations), h_index = COALESCE(%s, h_index),
+                    i10_index = COALESCE(%s, i10_index), metrics_checked_on = CURRENT_DATE,
+                    metrics_source = 'openalex', updated_at = now()
+                WHERE id = %s AND status = 'approved' RETURNING id
+                """,
+                (author.id, author.citations, author.h_index, author.i10_index, pid),
+            )
+            if not await cur.fetchone():
+                return False
+            ids = [w.id for w in works]
+            await conn.execute(
+                "DELETE FROM papers WHERE professor_id = %s AND work_id <> ALL(%s)", (pid, ids)
+            )
+            for w in works:
+                await conn.execute(
+                    """
+                    INSERT INTO papers (professor_id, work_id, title, year, citations, url)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (professor_id, work_id) DO UPDATE SET
+                        title = EXCLUDED.title, year = EXCLUDED.year, citations = EXCLUDED.citations,
+                        url = EXCLUDED.url, fetched_at = now()
+                    """,
+                    (pid, w.id, w.title, w.year, w.citations, w.url),
+                )
+        if actor is not None:
+            await self.audit(actor, "link_openalex", "professor", pid, {"author": author.id})
+        return True
+
+    async def clear_openalex(self, actor: int, pid: int) -> bool:
+        """Unlink; keeps the last metrics (now marked as manual) but removes fetched papers."""
+        async with self.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "UPDATE professors SET openalex_id = NULL, openalex_checked_at = NULL, metrics_source = 'user' "
+                "WHERE id = %s AND openalex_id IS NOT NULL RETURNING id",
+                (pid,),
+            )
+            if not await cur.fetchone():
+                return False
+            await conn.execute("DELETE FROM papers WHERE professor_id = %s", (pid,))
+        await self.audit(actor, "unlink_openalex", "professor", pid)
+        return True
+
+    async def due_openalex(self, days: int, limit: int) -> list[dict]:
+        return await self._all(
+            """
+            SELECT id, openalex_id FROM professors
+            WHERE openalex_id IS NOT NULL AND status = 'approved'
+              AND (openalex_checked_at IS NULL OR openalex_checked_at < now() - make_interval(days => %s))
+            ORDER BY openalex_checked_at NULLS FIRST LIMIT %s
+            """,
+            (days, limit),
+        )
+
+    async def postpone_openalex(self, pid: int, retry_in_days: int, refresh_days: int) -> None:
+        """After a failed refresh, retry later instead of hammering the API every day."""
+        await self._exec(
+            "UPDATE professors SET openalex_checked_at = now() - make_interval(days => %s) WHERE id = %s",
+            (max(0, refresh_days - retry_in_days), pid),
+        )
+
+    async def papers_for(self, user_id: int, pid: int, limit: int = 3) -> list[dict]:
+        return await self._all(
+            f"""
+            SELECT pa.title, pa.year, pa.citations, pa.url FROM papers pa
+            JOIN professors p ON p.id = pa.professor_id
+            WHERE pa.professor_id = %(pid)s AND {VISIBLE}
+            ORDER BY pa.citations DESC, pa.year DESC NULLS LAST LIMIT %(limit)s
+            """,
+            {"uid": user_id, "pid": pid, "limit": limit},
+        )
 
     async def stats(self) -> dict:
         row = await self._one(

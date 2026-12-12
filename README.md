@@ -31,6 +31,9 @@ the next applicant too.
   Tests deliberately try to break this. See [docs/PRIVACY.md](docs/PRIVACY.md).
 - **Quality control.** New professors, universities and corrections wait in a moderator queue. Emails become
   public only after a moderator verifies them against a source page.
+- **Open data, no scraping of Google Scholar.** h-index, citations and top papers come from OpenAlex once a
+  moderator links the right author. `/fetch` prefills a professor from a public faculty page, politely
+  and within robots.txt. See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
 - **Fast updates.** Tap *Contacted*, *Reply > Positive*, *Reminder > In 7 days*. Dates, follow-up counts and
   statuses fill themselves in.
 - **A digest that matters.** One morning message with overdue reminders, closing deadlines and silent
@@ -89,6 +92,7 @@ Without Docker: install PostgreSQL, `pip install -r requirements.txt`, set `DATA
 | --- | --- |
 | `/find <text>` | Search the catalog by name, university, country or topic |
 | `/add` | Add a professor the catalog does not have (goes to review) |
+| `/fetch <link>` | Prefill a professor from their public faculty page |
 | `/list`, `/top`, `/deadlines` | Your professors by status, best score, upcoming deadline |
 | `/today`, `/stats` | What needs attention now; pipeline overview |
 | `/uni <text>` | Professors at a university |
@@ -113,6 +117,7 @@ Full reference: [docs/COMMANDS.md](docs/COMMANDS.md).
 | [Commands](docs/COMMANDS.md) | Every command and button |
 | [Moderation](docs/MODERATION.md) | Roles, the review queue, email verification, abuse limits |
 | [Data model](docs/DATA_MODEL.md) | Public catalog vs private tracker, tables |
+| [Data sources](docs/DATA_SOURCES.md) | OpenAlex metrics, reading faculty pages, safety rules |
 | [Import and export](docs/IMPORT_EXPORT.md) | File format, what happens to your rows |
 | [Architecture](docs/ARCHITECTURE.md) | How the code is organised |
 | [Privacy](docs/PRIVACY.md) | Who can see what |
@@ -121,8 +126,9 @@ Full reference: [docs/COMMANDS.md](docs/COMMANDS.md).
 
 ## Limits to know about
 
-- The bot does not scrape Google Scholar or university pages. Metrics and emails come from people who
-  submit corrections with a source link, checked by moderators.
+- The bot does not scrape Google Scholar. Scholarly metrics come from OpenAlex (open data) and, for
+  anything else, from corrections with a source link that moderators check. It reads a faculty page only when a
+  user or moderator gives it a link, and it obeys robots.txt.
 - Email drafts are templates for you to personalise and send yourself. The bot never sends email.
 - Moderators review through the bot and cannot browse users' private tracking. Whoever runs the server
   and database could technically read everything, so only use a bot run by someone you trust, or run

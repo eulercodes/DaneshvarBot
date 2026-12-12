@@ -178,7 +178,7 @@ def _yn(label: str, value: str | None) -> str:
     return f"{label}: {e(value)}" if value else ""
 
 
-def public_card(view: dict) -> str:
+def public_card(view: dict, papers: list[dict] | tuple = ()) -> str:
     """The shared catalog entry. Contains no per-user data."""
     lines = [f"<b>{e(view['name'])}</b>" + (f"  <i>{e(view['title'])}</i>" if view.get("title") else "")]
     where = [view["university"], view.get("department"), view.get("country")]
@@ -197,7 +197,17 @@ def public_card(view: dict) -> str:
         metrics.append(f"i10 {view['i10_index']}")
     if metrics:
         checked = view.get("metrics_checked_on")
-        lines.append(" · ".join(metrics) + (f" (checked {checked})" if checked else ""))
+        source = {"openalex": "OpenAlex", "user": "community"}.get(view.get("metrics_source") or "", "")
+        note = ", ".join(x for x in (source, f"checked {checked}" if checked else "") if x)
+        lines.append(" · ".join(metrics) + (f" ({note})" if note else ""))
+    if papers:
+        lines.append("Most cited papers:")
+        for p in papers:
+            year = f" ({p['year']})" if p.get("year") else ""
+            title = e(p["title"][:90])
+            link = p.get("url") or ""
+            label = f'<a href="{escape(link, quote=True)}">{title}</a>' if link.startswith("http") else title
+            lines.append(f"- {label}{year}, {p['citations']} citations")
     funding = [
         _yn("funding", view.get("funding_available")),
         _yn("fully funded", view.get("fully_funded")),

@@ -42,6 +42,8 @@ flowchart LR
 | `bot/scoring.py` | Overall score, priority, weights |
 | `bot/digest.py`, `bot/formatting.py`, `bot/emailtpl.py` | Digest, cards, email templates |
 | `bot/transfer.py` | xlsx and csv import and export |
+| `bot/openalex.py`, `bot/enrich.py` | OpenAlex client (parsing, ranking, polite requests) and the link and refresh logic |
+| `bot/pagefetch.py`, `bot/pageparse.py` | Hardened fetching of public pages (address checks, robots.txt) and best-effort profile extraction |
 | `bot/validation.py`, `bot/text.py` | Input validation and name normalisation |
 | `bot/keyboards.py` | Inline keyboards and compact callback data |
 | `bot/scheduler.py` | Per-user daily digest jobs |

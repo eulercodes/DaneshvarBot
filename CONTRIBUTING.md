@@ -42,6 +42,7 @@ More detail in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   avoid holding sheet data longer than the cache TTL.
 - Every query on `trackings` must filter by `user_id`, and every new public-facing read must respect
   `status` and email verification. Add a cross-user test for anything new.
+- Anything that fetches a URL a user supplied must go through `bot/pagefetch.py`. Never call `httpx` on user input directly.
 - Schema changes go in a new numbered migration. Never edit a released one.
 - Add a test with every behaviour change. Run `make lint` before pushing.
 - Use realistic but fake data in tests and screenshots. No real professors, emails or tokens.

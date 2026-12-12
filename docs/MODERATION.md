@@ -28,6 +28,9 @@ tracking. (Whoever runs the database can read it directly, see [PRIVACY.md](PRIV
 - **Correction.** Shows the field, old value, new value and source. Approve applies it.
 - **Report.** Buttons: **Resolved**, **Hide professor** (removes it from the catalog), **Dismiss**.
 
+- **Check the page** (on new professors that have a profile or email source link): the bot reads the page and
+  tells you whether it mentions the name and the email. It is evidence, not a verdict.
+
 Rejecting asks for a reason: duplicate, incorrect info, out of scope, spam, other. The submitter gets a
 message with the outcome. Approving a professor also approves its university.
 
@@ -41,6 +44,13 @@ message with the outcome. Approving a professor also approves its university.
    email**: the professor is published without it.
 4. **Is it in scope?** The catalog is for CE, EE and nearby fields. Reject unrelated entries as out of scope.
 5. **Corrections:** metrics (h-index, citations) and emails need a source link. Check the number against it.
+
+## OpenAlex links
+
+After approving a professor, open their public page (`/find`) and tap **Link OpenAlex author**. Open each
+candidate's OpenAlex link, check the affiliation and papers, and pick the right person, or choose *None of these*.
+A wrong link would publish someone else's numbers, so take the same care as with an email. See
+[DATA_SOURCES.md](DATA_SOURCES.md).
 
 ## Abuse limits
 

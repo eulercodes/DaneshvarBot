@@ -75,6 +75,7 @@ SELECT t.id AS tid, t.track, t.professor_id AS pid, t.created_at AS t_created, t
        p.name AS p_name, u.name AS p_university, u.country AS p_country,
        {_PUBLIC_COLUMNS},
        CASE WHEN p.email_verified OR p.created_by = t.user_id THEN p.email END AS p_email,
+       (SELECT pa.title FROM papers pa WHERE pa.professor_id = p.id ORDER BY pa.citations DESC, pa.year DESC NULLS LAST LIMIT 1) AS p_top_paper,
        p.status AS p_status
 FROM trackings t
 JOIN professors p ON p.id = t.professor_id
@@ -120,6 +121,7 @@ def tracked_data(row: dict) -> dict[str, str]:
         S.COL_UNIVERSITY: row["p_university"],
         S.COL_COUNTRY: row["p_country"] or "",
         S.COL_EMAIL: row["p_email"] or "",
+        S.COL_TOP_PAPER: row["p_top_paper"] or "",
         S.COL_CREATED: to_text(row["t_created"].date()),
         S.COL_UPDATED: to_text(row["t_updated"].date()),
     }

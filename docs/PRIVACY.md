@@ -19,8 +19,7 @@ queue item so they can follow up on abuse.
 ## What the server stores about you
 
 Telegram user id, chat id, username (so admins can find accounts), timezone, digest settings, consent
-time, and your private tracking data. Nothing is sold, shared or sent to third parties. The bot calls no
-external service other than Telegram.
+time, and your private tracking data. Nothing is sold, shared or sent to third parties.
 
 ## Who could technically see everything
 
@@ -33,6 +32,18 @@ copy. Operators should restrict database access, encrypt disks and backups, and 
 `/delete_account` removes your account and all your private tracking data immediately. Catalog entries you
 submitted stay, with the link to you removed, so other applicants keep benefiting. `/export` first if you
 want a copy. Backups made earlier by the operator may keep older data until they expire.
+
+## Outbound requests
+
+The bot talks to Telegram, to OpenAlex (author name and university when a moderator searches, an author id
+when refreshing) and, only when someone asks, to the public faculty page they link. No user data is sent to any of
+them. Details and safety rules: [DATA_SOURCES.md](DATA_SOURCES.md).
+
+## Outbound requests
+
+The bot talks to Telegram, to OpenAlex (an author name and university when a moderator searches, an author id
+when refreshing) and, only when someone asks, to the public faculty page they link. No user data is sent to any
+of them. Details and safety rules: [DATA_SOURCES.md](DATA_SOURCES.md).
 
 ## Logs
 

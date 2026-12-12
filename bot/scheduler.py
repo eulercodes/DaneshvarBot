@@ -72,3 +72,29 @@ async def schedule_all(job_queue: JobQueue | None, services) -> int:
     for user in users:
         schedule_user(job_queue, services, user)
     return len(users)
+
+
+OPENALEX_JOB = "openalex-refresh"
+
+
+def schedule_openalex(job_queue: JobQueue | None, services) -> bool:
+    """Refresh stale OpenAlex metrics once a day at 03:30 UTC, in small batches."""
+    if job_queue is None or services.openalex is None:
+        return False
+    for job in job_queue.get_jobs_by_name(OPENALEX_JOB):
+        job.schedule_removal()
+    job_queue.run_daily(openalex_job, time(3, 30, tzinfo=ZoneInfo("UTC")), name=OPENALEX_JOB)
+    return True
+
+
+async def openalex_job(context) -> None:
+    from .enrich import refresh_due
+
+    services = context.application.bot_data["svc"]
+    cfg = services.config
+    try:
+        await refresh_due(
+            services.repo, services.openalex, days=cfg.openalex_refresh_days, batch=cfg.openalex_batch
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("OpenAlex refresh job failed")

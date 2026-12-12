@@ -23,8 +23,10 @@ source link through *Suggest a correction*.
 Yes. Each degree is tracked separately.
 
 **Does it fetch citations or Google Scholar data?**
-No. Google Scholar has no supported API and scraping it is unreliable and against its terms. Anyone can
-suggest metrics with a source link and a moderator confirms them.
+Not from Google Scholar, which has no supported API and forbids scraping. Moderators can link a professor to
+their OpenAlex record, and the bot then keeps h-index, citations and top papers fresh from that open source.
+Numbers are labelled with their source and date, and usually differ from Scholar's. Anyone can still
+suggest metrics with a source link. See [DATA_SOURCES.md](DATA_SOURCES.md).
 
 **Does it send emails to professors?**
 Never. It produces drafts for you to personalise and send from your own email.

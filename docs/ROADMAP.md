@@ -4,6 +4,9 @@ Ideas in rough priority order. Contributions welcome. Open an issue to discuss b
 
 ## Next
 
+- **Fill corrections from a page** (use `/fetch` inside *Suggest a correction*)
+- **Suggest an OpenAlex author** as a regular user, for moderators to confirm
+- **ORCID** as a second identity check when linking authors
 - **Persian (fa) interface** and a lightweight translation layer
 - **Edit your own submissions** while they are pending
 - **Merge duplicates** in the moderator queue (move trackings from a duplicate to the original)
@@ -16,7 +19,6 @@ Ideas in rough priority order. Contributions welcome. Open an issue to discuss b
 - **Papers in the catalog**, with moderated links per professor
 - **Optional LLM assist**, off by default: paste a faculty page or a reply and get fields or a reply
   classification suggested for you to confirm
-- **Citation metrics** from a public API, proposed as corrections with a source for moderators to confirm
 - **Trusted contributors**, whose reliable submissions skip the queue
 - **Webhook mode** for hosts that prefer it
 - **Group boards** for study groups applying to the same universities

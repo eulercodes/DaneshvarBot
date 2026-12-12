@@ -52,6 +52,12 @@ class Config:
     submission_daily_limit: int = 30
     max_pending_per_user: int = 100
     db_pool_max: int = 4
+    openalex_enabled: bool = True
+    openalex_mailto: str | None = None
+    openalex_refresh_days: int = 30
+    openalex_batch: int = 40
+    pagefetch_enabled: bool = True
+    pagefetch_per_hour: int = 10
     proxy_url: str | None = field(default=None, repr=False)
     default_timezone: str = "UTC"
     default_digest_time: time = time(8, 0)
@@ -86,6 +92,14 @@ def load_config() -> Config:
         submission_daily_limit=_int("SUBMISSION_DAILY_LIMIT", 30),
         max_pending_per_user=_int("MAX_PENDING_PER_USER", 100),
         db_pool_max=_int("DB_POOL_MAX", 4),
+        openalex_enabled=os.environ.get("OPENALEX_ENABLED", "true").strip().lower()
+        not in {"0", "false", "no", "off"},
+        openalex_mailto=os.environ.get("OPENALEX_MAILTO", "").strip() or None,
+        openalex_refresh_days=_int("OPENALEX_REFRESH_DAYS", 30),
+        openalex_batch=_int("OPENALEX_BATCH", 40),
+        pagefetch_enabled=os.environ.get("PAGEFETCH_ENABLED", "true").strip().lower()
+        not in {"0", "false", "no", "off"},
+        pagefetch_per_hour=_int("PAGEFETCH_PER_HOUR", 10),
         proxy_url=os.environ.get("TELEGRAM_PROXY_URL", "").strip() or None,
         default_timezone=os.environ.get("DEFAULT_TIMEZONE", "UTC").strip() or "UTC",
         default_digest_time=parse_hhmm(os.environ.get("DEFAULT_DIGEST_TIME", "08:00")),

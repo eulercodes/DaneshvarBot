@@ -28,7 +28,7 @@ def _interest(prof: Professor) -> str:
 def first_contact(prof: Professor) -> tuple[str, str]:
     degree = "PhD" if prof.track == "D" else "Master's"
     subject = f"Prospective {degree} student: {prof.get(S.COL_AREA) or 'research interest'}"
-    paper = prof.get(S.COL_BEST_PAPER)
+    paper = prof.get(S.COL_BEST_PAPER) or prof.get(S.COL_TOP_PAPER)
     paper_line = (
         f'I particularly enjoyed your paper "{paper}" and would like to ask about [a specific question].\n\n'
         if paper

@@ -8,6 +8,7 @@
 | `/help` | Command overview |
 | `/find <text>` | Search the catalog. Each word must match the name, topic, university or country. Your own pending entries appear marked "(pending)" |
 | `/uni <text>` | List the professors of a university |
+| `/fetch <link>` | Read a professor's public faculty page and offer the details as a starting point for `/add`. Limited to 10 lookups an hour per user |
 | `/add` | Add a professor: degree, university, name, field, research area, profile link, email and its source. Offers existing matches first. Goes to review |
 | `/list [filter]` | Your professors. Filters: `all`, `top`, `sel`, `new`, `wait`, `rem`, `pos`, `dead`. Without a filter it shows buttons |
 | `/top` | Your professors by Overall Score |
@@ -44,6 +45,7 @@
 | **Open my card** | Shown instead once you track it |
 | **Suggest a correction** | Pick a field and send the right value. Emails and metrics need a source link. Goes to review |
 | **Report a problem** | Describe what is wrong. Goes to review |
+| **Link OpenAlex author / Refresh / Unlink** | Moderators and admins only. See [DATA_SOURCES.md](DATA_SOURCES.md) |
 
 ## Tracked professor card buttons
 

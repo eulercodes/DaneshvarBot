@@ -17,21 +17,29 @@ from .moderation import announce_submission
 PICK, VALUE, SOURCE, REASON = range(4)
 
 
+async def send_public_page(update: Update, context: Ctx, user, pid: int) -> bool:
+    s = svc(context)
+    view = await s.repo.get_catalog_professor(user.id, pid)
+    if view is None:
+        return False
+    papers = await s.repo.papers_for(user.id, pid)
+    await reply(
+        update,
+        public_card(view, papers),
+        parse_mode=ParseMode.HTML,
+        reply_markup=public_keyboard(view, staff=user.is_staff, openalex=s.openalex is not None),
+        disable_web_page_preview=True,
+    )
+    return True
+
+
 @guarded
 async def public_cb(update: Update, context: Ctx, user):
     pid = int(update.callback_query.data.split(":")[1])
-    view = await svc(context).repo.get_catalog_professor(user.id, pid)
-    if view is None:
+    if not await send_public_page(update, context, user, pid):
         await update.callback_query.answer("That entry is not available.")
         return
     await update.callback_query.answer()
-    await reply(
-        update,
-        public_card(view),
-        parse_mode=ParseMode.HTML,
-        reply_markup=public_keyboard(view),
-        disable_web_page_preview=True,
-    )
 
 
 @guarded

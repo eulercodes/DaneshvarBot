@@ -61,6 +61,7 @@ COL_AUTO_PRIORITY = "Priority (Auto)"
 
 # Doctorate sheet only.
 COL_PAPER_SCORE = "Paper Relevance Score"
+COL_TOP_PAPER = "Top Paper (catalog)"  # read only: most cited paper from the shared catalog
 COL_LAB_URL = "Lab URL"
 COL_CITATIONS = "Citation Count"
 COL_H_INDEX = "h-index"

@@ -33,6 +33,10 @@ def test_all_buttons_are_routed():
     prof = Professor("D", 1234567, {"Professor Name": "Dr. Test"}, pid=987654)
     view = {"id": 987654, "status": "approved", "tracked": [{"track": "M", "tid": 5}]}
     keyboards = [K.card_keyboard(prof), K.public_keyboard(view), K.public_keyboard({**view, "tracked": []})]
+    keyboards += [
+        K.public_keyboard(view, staff=True, openalex=True),
+        K.public_keyboard({**view, "openalex_id": "A1"}, staff=True, openalex=True),
+    ]
     keyboards += [K.menu_keyboard(m, prof) for m in ("reply", "rem", "prio", "app", "draft", "del")]
     keyboards.append(K.list_keyboard([prof], "wait", 0, 3))
     keyboards.append(
@@ -82,6 +86,7 @@ def test_all_buttons_are_routed():
         keyboards.append(moderation.item_keyboard(item))
         moderation.render_item(item, 3)
     keyboards.append(moderation.reason_keyboard("p", 99))
+    keyboards.append(K.Markup([[K.Btn("Use these details in /add", callback_data="fa:go")]]))
     seen = 0
     for kb in keyboards:
         for row in kb.inline_keyboard:

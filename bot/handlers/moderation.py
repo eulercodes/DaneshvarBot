@@ -114,6 +114,8 @@ def item_keyboard(item: QueueItem) -> Markup:
     if k == "p" and item.data.get("email"):
         rows[0].append(Btn("Approve without email", callback_data=cb("q", k, i, "okx")))
     rows[0].append(Btn("Reject", callback_data=cb("q", k, i, "no")))
+    if k == "p" and (item.data.get("email_source_url") or item.data.get("profile_url")):
+        rows.append([Btn("Check the page", callback_data=cb("qv", i))])
     return Markup(rows)
 
 
@@ -269,3 +271,142 @@ async def staff_cmd(update: Update, context: Ctx, user):
 async def adminstats_cmd(update: Update, context: Ctx, user):
     st = await svc(context).repo.stats()
     await reply(update, "\n".join(f"{k}: {v}" for k, v in st.items()))
+
+
+# ---------------------------------------------------------------- OpenAlex
+def _candidate_text(i: int, a, university: str) -> str:
+    from ..openalex import affiliation_matches
+
+    where = ", ".join(a.institutions[:2]) or "no affiliation listed"
+    match = " (affiliation matches)" if affiliation_matches(a, university) else ""
+    h = f"h-index {a.h_index}" if a.h_index is not None else "h-index n/a"
+    return (
+        f'{i}. <a href="https://openalex.org/{a.id}">{e(a.name)}</a>{match}\n'
+        f"   {e(where)}\n   {h}, {a.citations} citations, {a.works} works"
+    )
+
+
+@guard(staff=True)
+async def openalex_start(update: Update, context: Ctx, user):
+    from ..openalex import OpenAlexError
+
+    s = svc(context)
+    if s.openalex is None:
+        await update.callback_query.answer("OpenAlex is turned off.")
+        return
+    pid = int(update.callback_query.data.split(":")[1])
+    view = await s.repo.get_catalog_professor(user.id, pid)
+    if view is None or view["status"] != "approved":
+        await update.callback_query.answer("Only approved entries can be linked.")
+        return
+    await update.callback_query.answer("Searching OpenAlex...")
+    try:
+        found = await s.openalex.search_authors(view["name"], view["university"])
+    except OpenAlexError as exc:
+        await reply(update, str(exc))
+        return
+    if not found:
+        await reply(update, "OpenAlex has no author with that name.")
+        return
+    body = "\n\n".join(_candidate_text(i, a, view["university"]) for i, a in enumerate(found, 1))
+    rows = [[Btn(f"{i}", callback_data=cb("oal", pid, a.id[1:]))] for i, a in enumerate(found, 1)]
+    rows.append([Btn("None of these", callback_data=cb("oal", pid, 0))])
+    await reply(
+        update,
+        f"<b>Link {e(view['name'])}, {e(view['university'])}</b>\nOpen each name to check the affiliation and "
+        f"papers, then pick the right person.\n\n{body}",
+        parse_mode=ParseMode.HTML,
+        reply_markup=Markup(rows),
+        disable_web_page_preview=True,
+    )
+
+
+@guard(staff=True)
+async def openalex_pick(update: Update, context: Ctx, user):
+    from .. import enrich
+    from ..openalex import OpenAlexError
+    from .catalog import send_public_page
+
+    s = svc(context)
+    _, pid, num = update.callback_query.data.split(":")
+    if num == "0":
+        await update.callback_query.answer("Cancelled")
+        await update.callback_query.edit_message_reply_markup(None)
+        return
+    await update.callback_query.answer("Fetching...")
+    try:
+        author = await enrich.link(s.repo, s.openalex, user.id, int(pid), "A" + num)
+    except OpenAlexError as exc:
+        await reply(update, str(exc))
+        return
+    await update.callback_query.edit_message_reply_markup(None)
+    await reply(update, f"Linked to {author.name}. Metrics and top papers were updated.")
+    await send_public_page(update, context, user, int(pid))
+
+
+@guard(staff=True)
+async def openalex_refresh(update: Update, context: Ctx, user):
+    from .. import enrich
+    from ..openalex import OpenAlexError
+    from .catalog import send_public_page
+
+    s = svc(context)
+    pid = int(update.callback_query.data.split(":")[1])
+    view = await s.repo.get_catalog_professor(user.id, pid)
+    if view is None or not view.get("openalex_id"):
+        await update.callback_query.answer("Not linked.")
+        return
+    await update.callback_query.answer("Refreshing...")
+    try:
+        await enrich.link(s.repo, s.openalex, user.id, pid, view["openalex_id"])
+    except OpenAlexError as exc:
+        await reply(update, str(exc))
+        return
+    await send_public_page(update, context, user, pid)
+
+
+@guard(staff=True)
+async def openalex_unlink(update: Update, context: Ctx, user):
+    pid = int(update.callback_query.data.split(":")[1])
+    ok = await svc(context).repo.clear_openalex(user.id, pid)
+    await update.callback_query.answer("Unlinked" if ok else "Not linked.")
+
+
+# ------------------------------------------------------- check the source page
+@guard(staff=True)
+async def check_page_cb(update: Update, context: Ctx, user):
+    """Read the submitted page and report whether it mentions the person and their email."""
+    from ..pageparse import check_claims, parse_profile
+    from .fetch import load_page
+
+    s = svc(context)
+    pid = int(update.callback_query.data.split(":")[1])
+    item = await s.repo.queue_item("p", pid)
+    if item is None:
+        await update.callback_query.answer("That item is gone.")
+        return
+    d = item.data
+    link = d.get("email_source_url") or d.get("profile_url")
+    if not link:
+        await update.callback_query.answer("No link was submitted for this entry.")
+        return
+    await update.callback_query.answer("Reading the page...")
+    page = await load_page(update, context, user, link)
+    if page is None:
+        return
+    claims = check_claims(page.html, d["name"], d.get("email"))
+    guess = parse_profile(page.html, page.url)
+    mark = lambda ok: "yes" if ok else "NOT found"  # noqa: E731
+    lines = [
+        f"<b>Page check</b> for {e(d['name'])}",
+        f"Opened: {e(page.url)}",
+        f"Name on the page: {mark(claims['name'])}",
+    ]
+    if d.get("email"):
+        lines.append(f"Email {e(d['email'])} on the page: {mark(claims.get('email'))}")
+    if guess.title:
+        lines.append(f"Title on the page: {e(guess.title)}")
+    if guess.keywords:
+        lines.append(f"Research on the page: {e(', '.join(guess.keywords[:5]))}")
+    lines.append("\nThis only reads what the page says. You still decide.")
+    await reply(update, "\n".join(lines), parse_mode=ParseMode.HTML, disable_web_page_preview=True)

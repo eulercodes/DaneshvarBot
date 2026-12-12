@@ -6,6 +6,25 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+### Added
+- OpenAlex enrichment: moderators link a professor to an OpenAlex author once (candidates are ranked by
+  affiliation), after which h-index, i10-index, citations and the five most cited papers refresh
+  automatically (every 30 days, in small nightly batches). Metrics show their source and date.
+- Papers appear on the public professor page, and email drafts can mention a professor's top paper.
+- `/fetch <link>` reads a public faculty page and prefills `/add` (name, title, email with the page as its
+  source, research interests, Scholar and lab links).
+- Moderators get a **Check the page** button that reports whether a submitted page mentions the person and
+  the email.
+- A hardened page fetcher: public hosts only, resolved address pinned, redirects re-checked, robots.txt
+  honoured, size, time and rate limits.
+- `python -m bot.openalex_check` to verify OpenAlex access.
+- Settings: `OPENALEX_*` and `PAGEFETCH_*` (see `.env.example`). Migration 002.
+
+### Changed
+- Approved metric corrections are marked as community data (`metrics_source`).
+
 ## [0.2.0] - 2026-12-10
 
 A new architecture: PostgreSQL instead of Google Sheets, a shared catalog with a private tracker.
