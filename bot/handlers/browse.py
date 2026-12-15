@@ -14,7 +14,7 @@ from telegram.constants import ParseMode
 from .. import digest as dg
 from .. import schema as S
 from ..formatting import card, stats
-from ..keyboards import card_keyboard, cb, hit_buttons, list_keyboard, open_buttons
+from ..keyboards import card_keyboard, cb, digest_buttons, hit_buttons, list_keyboard
 from ..models import Professor
 from .common import Ctx, guarded, reply, svc
 
@@ -118,7 +118,10 @@ async def deadlines_cmd(update: Update, context: Ctx, user):
 
 @guarded
 async def find_cmd(update: Update, context: Ctx, user):
-    query = " ".join(context.args).strip()
+    await run_find(update, context, user, " ".join(context.args or []).strip())
+
+
+async def run_find(update: Update, context: Ctx, user, query: str):
     if not query:
         await reply(update, "Usage: /find <text>, for example /find munich or /find vlsi germany")
         return
@@ -198,7 +201,7 @@ async def today_cmd(update: Update, context: Ctx, user):
     if d.empty:
         await reply(update, "Nothing needs attention today. Nice.")
         return
-    kb = Markup(open_buttons(d.focus())) if d.focus() else None
+    kb = Markup(digest_buttons(d.focus(), today)) if d.focus() else None
     await reply(update, dg.render(d, today), parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
@@ -209,3 +212,20 @@ async def stats_cmd(update: Update, context: Ctx, user):
         await reply(update, "You are not tracking anyone yet. Use /find or /add.")
         return
     await reply(update, stats(profs, svc(context).today_for(user)), parse_mode=ParseMode.HTML)
+
+
+@guarded
+async def catalog_cmd(update: Update, context: Ctx, user):
+    st = await svc(context).repo.catalog_stats()
+    lines = [
+        "<b>The shared catalog</b>",
+        f"{st['professors']} professors at {st['universities']} universities in {st['countries']} countries",
+        f"{st['new_week']} added in the last 7 days; {st['linked']} have OpenAlex metrics",
+    ]
+    if st["top_countries"]:
+        lines += [
+            "",
+            "Most listed countries: " + ", ".join(f"{r['country']} ({r['n']})" for r in st["top_countries"]),
+        ]
+    lines += ["", "Missing someone? /add helps everyone who applies next."]
+    await reply(update, "\n".join(lines), parse_mode=ParseMode.HTML)

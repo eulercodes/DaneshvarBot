@@ -28,10 +28,12 @@ def cb(*parts: object) -> str:
     return data
 
 
-def card_keyboard(p: Professor) -> Markup:
+def card_keyboard(p: Professor, undo: bool = False) -> Markup:
     t = p.tid
+    undo_row = [[Btn("Undo last change", callback_data=cb("z", t))]] if undo else []
     return Markup(
-        [
+        undo_row
+        + [
             [
                 Btn("Contacted", callback_data=cb("a", "ct", t)),
                 Btn("Sent follow-up", callback_data=cb("a", "fu", t)),
@@ -158,3 +160,18 @@ def public_keyboard(view: dict, staff: bool = False, openalex: bool = False) -> 
             else:
                 rows.append([Btn("Link OpenAlex author", callback_data=cb("oa", pid))])
     return Markup(rows)
+
+
+def digest_buttons(profs: list[Professor], today) -> list[list[Btn]]:
+    """One row per professor: open the card, plus a quick action when a reminder is due."""
+    rows = []
+    for p in profs:
+        label = button_label(p, 26)
+        row = [Btn(label, callback_data=cb("c", p.tid))]
+        if p.reminder_state(today) in {"due", "overdue"}:
+            row += [
+                Btn("+3d", callback_data=cb("ds", p.tid, 3)),
+                Btn("Followed up", callback_data=cb("dd", p.tid)),
+            ]
+        rows.append(row)
+    return rows

@@ -15,6 +15,10 @@
 | `/today` | The digest on demand |
 | `/deadlines` | Future deadlines for applications not yet submitted |
 | `/stats` | Counts for your pipeline |
+| `/calendar` | Your upcoming deadlines and reminders as an `.ics` file for any calendar app. It is a snapshot, so send it again after your dates change |
+| `/catalog` | Public numbers about the shared catalog: professors, universities, countries, recent additions |
+| `/checklist` | The getting-started steps and what to do next |
+| `/menu`, `/hidemenu` | Show or hide the menu buttons (Today, My list, Find, Add, Stats, Help) |
 | `/export [csv]` | Download your data as xlsx (default) or csv |
 | `/import` | Then send an .xlsx or .csv file. See [IMPORT_EXPORT.md](IMPORT_EXPORT.md) |
 | `/weights [a b c d e]` | Show or set score weights: fit, paper, impact, funding, communication. `/weights reset` restores defaults |
@@ -61,8 +65,15 @@
 | **Draft email >** | First contact, follow-up or thank-you template to copy. Fill in the `[brackets]` |
 | **Public page** | Opens the shared catalog entry |
 | **Stop tracking** | Removes it from your list. The catalog entry stays |
+| **Undo last change** | Appears right after a button changes something. Restores exactly the values that button changed. Works for the last change only, within ten minutes |
 
 The bot never moves an application status backwards past Preparing Application on its own.
+
+## Digest quick actions
+
+Under each professor in the digest whose reminder is due, **+3d** pushes the reminder three days out and **Followed up**
+logs a follow-up (count, date and a new reminder in 7 days). The handled professor disappears from the message. Tap the
+name to open the full card.
 
 ## Digest sections
 

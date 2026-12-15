@@ -8,7 +8,7 @@ import logging
 
 from telegram import Update
 
-from .. import transfer
+from .. import ical, transfer
 from .common import Ctx, guarded, reply, svc
 from .moderation import announce_submission
 
@@ -75,5 +75,22 @@ async def on_document(update: Update, context: Ctx, user):
 @guarded
 async def cancel_cmd(update: Update, context: Ctx, user):
     context.user_data.pop("awaiting_import", None)
+    context.user_data.pop("awaiting_find", None)
     context.user_data.pop("note_for", None)
     await reply(update, "Cancelled.")
+
+
+@guarded
+async def calendar_cmd(update: Update, context: Ctx, user):
+    s = svc(context)
+    profs = await s.repo.list_trackings(user.id, user.scoring_weights)
+    text, count = ical.build_ics(profs, s.today_for(user))
+    if not count:
+        await reply(update, "You have no upcoming deadlines or reminders to export yet.")
+        return
+    await update.effective_message.reply_document(
+        io.BytesIO(text.encode("utf-8")),
+        filename="daneshvar-calendar.ics",
+        caption=f"{count} upcoming deadline and reminder dates. Open the file to add them to your calendar app. "
+        "It is a snapshot: send /calendar again after your dates change.",
+    )

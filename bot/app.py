@@ -15,9 +15,10 @@ from telegram.ext import (
     filters,
 )
 
+from . import menu as menu_labels
 from .config import Config
 from .db import make_pool, migrate
-from .handlers import add, browse, card, catalog, data, fetch, moderation, onboarding
+from .handlers import add, browse, card, catalog, data, fetch, menu, moderation, onboarding
 from .openalex import OpenAlexClient
 from .pagefetch import PageFetcher
 from .repo import Repo
@@ -35,6 +36,10 @@ COMMANDS = [
     BotCommand("top", "Your best matches"),
     BotCommand("deadlines", "Upcoming deadlines"),
     BotCommand("stats", "Your pipeline overview"),
+    BotCommand("calendar", "Deadlines as a calendar file"),
+    BotCommand("catalog", "Shared catalog numbers"),
+    BotCommand("checklist", "Getting-started steps"),
+    BotCommand("menu", "Show menu buttons"),
     BotCommand("uni", "Professors at a university"),
     BotCommand("export", "Download your data"),
     BotCommand("import", "Import a Daneshvar sheet"),
@@ -133,6 +138,11 @@ def build_application(config: Config) -> Application:
         ("deadlines", browse.deadlines_cmd),
         ("today", browse.today_cmd),
         ("stats", browse.stats_cmd),
+        ("calendar", data.calendar_cmd),
+        ("catalog", browse.catalog_cmd),
+        ("checklist", onboarding.checklist_cmd),
+        ("menu", menu.menu_cmd),
+        ("hidemenu", menu.hidemenu_cmd),
         ("export", data.export_cmd),
         ("import", data.import_cmd),
         ("cancel", data.cancel_cmd),
@@ -158,6 +168,9 @@ def build_application(config: Config) -> Application:
         (card.menu_cb, r"^m:[a-z]+:\d+$"),
         (card.action_cb, r"^a:[a-z]{2}:\d+(:\w+)?$"),
         (card.note_cb, r"^n:\d+$"),
+        (card.undo_cb, r"^z:\d+$"),
+        (card.digest_snooze_cb, r"^ds:\d+:\d+$"),
+        (card.digest_done_cb, r"^dd:\d+$"),
         (card.draft_cb, r"^d:[a-z]+:\d+$"),
         (card.untrack_cb, r"^x:\d+:y$"),
         (moderation.openalex_start, r"^oa:\d+$"),
@@ -170,6 +183,7 @@ def build_application(config: Config) -> Application:
     for fn, pattern in callbacks:
         app.add_handler(CallbackQueryHandler(fn, pattern=pattern))
     app.add_handler(MessageHandler(filters.Document.ALL, data.on_document))
+    app.add_handler(MessageHandler(filters.Regex(menu_labels.PATTERN), menu.menu_router))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, onboarding.on_text))
     app.add_error_handler(_on_error)
     return app

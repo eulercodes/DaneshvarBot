@@ -12,7 +12,7 @@ from telegram.error import Forbidden
 from telegram.ext import JobQueue
 
 from . import digest as dg
-from .keyboards import open_buttons
+from .keyboards import digest_buttons
 from .repo import UserRec
 
 log = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ async def digest_job(context) -> None:
         d = dg.build(profs, today)
         if d.empty:
             return
-        kb = Markup(open_buttons(d.focus())) if d.focus() else None
+        kb = Markup(digest_buttons(d.focus(), today)) if d.focus() else None
         await context.bot.send_message(
             user.chat_id,
             dg.render(d, today),

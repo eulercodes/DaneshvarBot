@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from html import escape
 
+from telegram import InlineKeyboardMarkup as Markup
 from telegram import Update
 from telegram.constants import ParseMode
 
-from .. import actions
+from .. import actions, colmap
 from ..emailtpl import TEMPLATES
 from ..formatting import card, e
 from ..keyboards import card_keyboard, menu_keyboard
@@ -59,13 +61,15 @@ async def action_cb(update: Update, context: Ctx, user):
         return
     today = s.today_for(user)
     changes = actions.run(code, prof, today, arg)
+    old = {c: prof.get(c) for c in changes if c in colmap.PRIVATE}
     await s.repo.update_tracking(user.id, int(tid), changes)
+    context.user_data["undo"] = {"tid": int(tid), "old": old, "at": time.monotonic()}
     prof = await s.repo.get_tracking(user.id, int(tid), user.scoring_weights)
     await update.callback_query.answer(TOASTS.get(code, "Saved"))
     await update.callback_query.edit_message_text(
         card(prof, today),
         parse_mode=ParseMode.HTML,
-        reply_markup=card_keyboard(prof),
+        reply_markup=card_keyboard(prof, undo=True),
         disable_web_page_preview=True,
     )
 
@@ -110,3 +114,65 @@ async def untrack_cb(update: Update, context: Ctx, user):
         await update.callback_query.edit_message_text(
             "Removed from your list. The catalog entry is untouched."
         )
+
+
+UNDO_SECONDS = 600
+
+
+@guarded
+async def undo_cb(update: Update, context: Ctx, user):
+    """Put back the values the last button press changed (within ten minutes)."""
+    s = svc(context)
+    tid = int(update.callback_query.data.split(":")[1])
+    saved = context.user_data.get("undo")
+    if not saved or saved["tid"] != tid or time.monotonic() - saved["at"] > UNDO_SECONDS:
+        await update.callback_query.answer("Nothing to undo any more.")
+        return
+    restored = await s.repo.update_tracking(user.id, tid, saved["old"])
+    context.user_data.pop("undo", None)
+    if restored is None:
+        await update.callback_query.answer("That professor is not in your list any more.")
+        return
+    prof = await s.repo.get_tracking(user.id, tid, user.scoring_weights)
+    await update.callback_query.answer("Undone")
+    await update.callback_query.edit_message_text(
+        card(prof, s.today_for(user)),
+        parse_mode=ParseMode.HTML,
+        reply_markup=card_keyboard(prof),
+        disable_web_page_preview=True,
+    )
+
+
+async def _drop_digest_row(update: Update, tid: int) -> None:
+    """Remove a handled professor's row from the digest message, keeping the others."""
+    q = update.callback_query
+    markup = q.message.reply_markup if q.message else None
+    if markup is None:
+        return
+    rows = [r for r in markup.inline_keyboard if not any(b.callback_data == f"c:{tid}" for b in r)]
+    await q.edit_message_reply_markup(Markup(rows) if rows else None)
+
+
+@guarded
+async def digest_snooze_cb(update: Update, context: Ctx, user):
+    s = svc(context)
+    _, tid, days = update.callback_query.data.split(":")
+    days = max(1, min(int(days), 30))
+    prof = await _owned(update, context, user, int(tid))
+    if prof is None:
+        return
+    await s.repo.update_tracking(user.id, int(tid), actions.snooze(prof, s.today_for(user), days))
+    await update.callback_query.answer(f"Reminder moved {days} days")
+    await _drop_digest_row(update, int(tid))
+
+
+@guarded
+async def digest_done_cb(update: Update, context: Ctx, user):
+    s = svc(context)
+    tid = int(update.callback_query.data.split(":")[1])
+    prof = await _owned(update, context, user, tid)
+    if prof is None:
+        return
+    await s.repo.update_tracking(user.id, tid, actions.followup(prof, s.today_for(user)))
+    await update.callback_query.answer("Follow-up logged, reminder in 7 days")
+    await _drop_digest_row(update, tid)

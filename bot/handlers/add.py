@@ -364,6 +364,7 @@ def handler() -> ConversationHandler:
     return ConversationHandler(
         entry_points=[
             CommandHandler("add", start_add),
+            MessageHandler(filters.Regex(r"^Add$"), start_add),
             CallbackQueryHandler(start_prefilled, pattern=r"^fa:go$"),
         ],
         states={

@@ -7,7 +7,7 @@ from telegram import InlineKeyboardMarkup as Markup
 from telegram import Update
 from telegram.constants import ParseMode
 
-from .. import actions, scoring
+from .. import actions, checklist, menu, scoring
 from ..formatting import card
 from ..keyboards import card_keyboard
 from ..scheduler import schedule_user
@@ -25,7 +25,11 @@ HELP = (
     "/today - what needs attention now\n"
     "/top - your best matches by score\n"
     "/deadlines - upcoming deadlines\n"
-    "/stats - your pipeline overview\n\n"
+    "/stats - your pipeline overview\n"
+    "/calendar - deadlines and reminders as a calendar file\n"
+    "/catalog - numbers about the shared catalog\n"
+    "/checklist - getting-started steps\n"
+    "/menu - show the menu buttons\n\n"
     "<b>Your data</b>\n"
     "/export - download everything as xlsx\n"
     "/import - bring in a Daneshvar sheet (xlsx or csv)\n"
@@ -87,7 +91,8 @@ async def start(update: Update, context: Ctx, user):
         kb = Markup([[Btn("I agree, continue", callback_data="consent:yes")]])
         await reply(update, CONSENT, parse_mode=ParseMode.HTML, reply_markup=kb)
         return
-    await reply(update, HELP, parse_mode=ParseMode.HTML)
+    await reply(update, HELP, parse_mode=ParseMode.HTML, reply_markup=menu.keyboard())
+    await show_checklist(update, context, user, only_if_incomplete=True)
 
 
 @guard(consent=False)
@@ -103,10 +108,25 @@ async def consent_cb(update: Update, context: Ctx, user):
     await update.callback_query.edit_message_reply_markup(None)
     await reply(
         update,
-        HELP + "\n\nA good first step: /find a professor, or /add one. "
-        "If you already keep a Daneshvar sheet, use /import.",
+        HELP + "\n\nIf you already keep a Daneshvar sheet, use /import.",
         parse_mode=ParseMode.HTML,
+        reply_markup=menu.keyboard(),
     )
+    await show_checklist(update, context, user)
+
+
+async def show_checklist(update: Update, context: Ctx, user, only_if_incomplete: bool = False) -> None:
+    s = svc(context)
+    profs = await s.repo.list_trackings(user.id, user.scoring_weights)
+    items = checklist.steps(user.timezone, s.config.default_timezone, profs)
+    if only_if_incomplete and checklist.complete(items):
+        return
+    await reply(update, checklist.render(items), parse_mode=ParseMode.HTML)
+
+
+@guard()
+async def checklist_cmd(update: Update, context: Ctx, user):
+    await show_checklist(update, context, user)
 
 
 @guard(consent=False)
@@ -124,6 +144,11 @@ async def on_text(update: Update, context: Ctx, user):
     """Free text: a note being dictated, otherwise a gentle hint."""
     s = svc(context)
     text = (update.effective_message.text or "").strip()
+    if context.user_data.pop("awaiting_find", False):
+        from .browse import run_find
+
+        await run_find(update, context, user, text[:100])
+        return
     tid = context.user_data.get("note_for")
     if tid:
         prof = await s.repo.get_tracking(user.id, tid, user.scoring_weights)
@@ -142,7 +167,7 @@ async def on_text(update: Update, context: Ctx, user):
             disable_web_page_preview=True,
         )
         return
-    await reply(update, "I did not understand that. Try /find <text> to search, or /help.")
+    await reply(update, "I did not understand that. Tap Find, or send /find <text> to search, or /help.")
 
 
 @guard()

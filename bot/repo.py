@@ -817,6 +817,27 @@ class Repo:
             {"uid": user_id, "pid": pid, "limit": limit},
         )
 
+    async def catalog_stats(self) -> dict:
+        """Public numbers about the shared catalog. Contains nothing about any user."""
+        totals = await self._one(
+            """
+            SELECT (SELECT count(*) FROM professors WHERE status = 'approved') AS professors,
+                   (SELECT count(*) FROM universities WHERE status = 'approved') AS universities,
+                   (SELECT count(DISTINCT lower(country)) FROM universities
+                     WHERE status = 'approved' AND country <> '') AS countries,
+                   (SELECT count(*) FROM professors
+                     WHERE status = 'approved' AND reviewed_at > now() - interval '7 days') AS new_week,
+                   (SELECT count(*) FROM professors WHERE status = 'approved' AND openalex_id IS NOT NULL) AS linked
+            """
+        )
+        totals["top_countries"] = await self._all(
+            """
+            SELECT u.country, count(*) AS n FROM professors p JOIN universities u ON u.id = p.university_id
+            WHERE p.status = 'approved' AND u.country <> '' GROUP BY u.country ORDER BY n DESC, u.country LIMIT 5
+            """
+        )
+        return totals
+
     async def stats(self) -> dict:
         row = await self._one(
             """

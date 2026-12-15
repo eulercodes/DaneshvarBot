@@ -38,6 +38,26 @@ def test_all_buttons_are_routed():
         K.public_keyboard({**view, "openalex_id": "A1"}, staff=True, openalex=True),
     ]
     keyboards += [K.menu_keyboard(m, prof) for m in ("reply", "rem", "prio", "app", "draft", "del")]
+    keyboards.append(K.card_keyboard(prof, undo=True))
+    keyboards.append(
+        K.Markup(
+            K.digest_buttons(
+                [
+                    Professor(
+                        "M",
+                        8,
+                        {
+                            "Professor Name": "N",
+                            "Professor Email": "",
+                            "Reminder Needed": "Yes",
+                            "Reminder Date": "2020-01-01",
+                        },
+                    )
+                ],
+                __import__("datetime").date(2026, 12, 9),
+            )
+        )
+    )
     keyboards.append(K.list_keyboard([prof], "wait", 0, 3))
     keyboards.append(
         K.Markup(

@@ -6,6 +6,16 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
+### Added
+- Persistent menu buttons (Today, My list, Find, Add, Stats, Help). `/menu` and `/hidemenu` toggle them.
+- Getting-started checklist shown to new users and available as `/checklist`.
+- **Undo last change** on a professor card, for the last button press within ten minutes.
+- Quick actions in the daily digest: **+3d** and **Followed up** for due reminders, without leaving the message.
+- `/calendar`: deadlines and reminders as an `.ics` file.
+- `/catalog`: public numbers about the shared catalog (approved entries only).
+
 ## [0.3.1] - 2026-12-12
 
 ### Security
