@@ -24,8 +24,12 @@ tracking. (Whoever runs the database can read it directly, see [PRIVACY.md](PRIV
 - **New professor.** Shows name, university (and whether it is new too), field, research area, links,
   email with its source, who submitted it (username or id, visible to staff only), and how many colleagues
   are already listed at that university. Buttons: **Approve**, **Approve without email**, **Reject**.
+- **New program.** Shows the name, degree, intake, deadline with its source, language requirement and notes. Open the
+  source page and check the deadline before approving: it will appear in the digests of everyone who links the program.
+  Approving a program also approves its university.
 - **New university** (only appears alone, for example from an import). Approve or reject.
-- **Correction.** Shows the field, old value, new value and source. Approve applies it.
+- **Correction** (professor or program). Shows the field, old value, new value and source. Approve applies it. Program
+  deadline corrections always need a source link, and approving one records you as the last verifier.
 - **Report.** Buttons: **Resolved**, **Hide professor** (removes it from the catalog), **Dismiss**.
 
 - **Check the page** (on new professors that have a profile or email source link): the bot reads the page and

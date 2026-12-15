@@ -60,6 +60,8 @@ COL_RANK = "Rank"
 COL_AUTO_PRIORITY = "Priority (Auto)"
 
 # Doctorate sheet only.
+COL_PROGRAM = "Program / Major"
+COL_DEADLINE_SOURCE = "Deadline source"  # read only: 'program' or 'you'
 COL_PAPER_SCORE = "Paper Relevance Score"
 COL_TOP_PAPER = "Top Paper (catalog)"  # read only: most cited paper from the shared catalog
 COL_LAB_URL = "Lab URL"

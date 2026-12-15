@@ -76,10 +76,15 @@ SELECT t.id AS tid, t.track, t.professor_id AS pid, t.created_at AS t_created, t
        {_PUBLIC_COLUMNS},
        CASE WHEN p.email_verified OR p.created_by = t.user_id THEN p.email END AS p_email,
        (SELECT pa.title FROM papers pa WHERE pa.professor_id = p.id ORDER BY pa.citations DESC, pa.year DESC NULLS LAST LIMIT 1) AS p_top_paper,
-       p.status AS p_status
+       p.status AS p_status,
+       u.id AS p_university_id, t.program_id AS gid,
+       CASE WHEN g.status <> 'rejected' THEN g.name END AS g_name,
+       CASE WHEN g.status <> 'rejected' THEN g.intake END AS g_intake,
+       CASE WHEN g.status <> 'rejected' THEN g.deadline END AS g_deadline
 FROM trackings t
 JOIN professors p ON p.id = t.professor_id
 JOIN universities u ON u.id = p.university_id
+LEFT JOIN programs g ON g.id = t.program_id
 """
 
 
@@ -129,4 +134,12 @@ def tracked_data(row: dict) -> dict[str, str]:
         data[col] = to_text(row[db])
     for col, (db, _) in PRIVATE.items():
         data[col] = to_text(row[db])
+    if row.get("g_name"):
+        data[S.COL_PROGRAM] = row["g_name"] + (f" ({row['g_intake']})" if row.get("g_intake") else "")
+    # a deadline you set yourself wins over the shared program's
+    if not data[S.COL_DEADLINE] and row.get("g_deadline"):
+        data[S.COL_DEADLINE] = to_text(row["g_deadline"])
+        data[S.COL_DEADLINE_SOURCE] = "program"
+    elif data[S.COL_DEADLINE]:
+        data[S.COL_DEADLINE_SOURCE] = "you"
     return data

@@ -15,7 +15,6 @@ Ideas in rough priority order. Contributions welcome. Open an issue to discuss b
 
 ## Later
 
-- **Programs and deadlines in the catalog**, so a deadline is entered once for everyone
 - **Papers in the catalog**, with moderated links per professor
 - **Optional LLM assist**, off by default: paste a faculty page or a reply and get fields or a reply
   classification suggested for you to confirm

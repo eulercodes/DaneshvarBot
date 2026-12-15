@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date, timedelta
 from urllib.parse import urlparse
 
 from . import schema as S
@@ -57,6 +58,19 @@ def integer(value: str | None, maximum: int = 10_000_000) -> int | None:
     return n
 
 
+def iso_date(value: str | None) -> str:
+    """A calendar date as YYYY-MM-DD, not absurdly far in the past or future."""
+    from .models import parse_date
+
+    d = parse_date((value or "").strip())
+    if d is None:
+        raise ValueError("Please use the format YYYY-MM-DD, for example 2027-01-15.")
+    today = date.today()
+    if not today - timedelta(days=60) <= d <= today + timedelta(days=900):
+        raise ValueError("That date looks wrong. Send the next application deadline as YYYY-MM-DD.")
+    return d.isoformat()
+
+
 def tri(value: str | None) -> str | None:
     value = (value or "").strip().lower()
     if not value:
@@ -99,3 +113,20 @@ EDITABLE = {
     "fellow": ("Fellowship", "fellowship", tri, False),
     "position": ("Open position", "position_available", tri, False),
 }
+
+
+# Fields of a program that users may suggest changes to.
+# code -> (label, column, validator, needs source)
+PROGRAM_EDITABLE = {
+    "deadline": ("Application deadline", "deadline", iso_date, True),
+    "intake": ("Intake", "intake", lambda v: text(v, 40), False),
+    "url": ("Program page", "url", url, False),
+    "language": ("Language requirement", "language_test", lambda v: text(v, 120), False),
+    "reqs": ("Requirements", "requirements", lambda v: text(v, 500), False),
+    "tuition": ("Tuition and fees", "tuition", lambda v: text(v, 200), False),
+    "funding": ("Funding information", "funding_info", lambda v: text(v, 300), False),
+}
+
+
+def editable_for(entity: str) -> dict:
+    return PROGRAM_EDITABLE if entity == "program" else EDITABLE

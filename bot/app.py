@@ -18,7 +18,7 @@ from telegram.ext import (
 from . import menu as menu_labels
 from .config import Config
 from .db import make_pool, migrate
-from .handlers import add, browse, card, catalog, data, fetch, menu, moderation, onboarding
+from .handlers import add, browse, card, catalog, data, fetch, menu, moderation, onboarding, programs
 from .openalex import OpenAlexClient
 from .pagefetch import PageFetcher
 from .repo import Repo
@@ -41,6 +41,8 @@ COMMANDS = [
     BotCommand("checklist", "Getting-started steps"),
     BotCommand("menu", "Show menu buttons"),
     BotCommand("uni", "Professors at a university"),
+    BotCommand("programs", "Search programs and deadlines"),
+    BotCommand("addprogram", "Add a program"),
     BotCommand("export", "Download your data"),
     BotCommand("import", "Import a Daneshvar sheet"),
     BotCommand("weights", "Score weights"),
@@ -121,6 +123,8 @@ def build_application(config: Config) -> Application:
 
     app.add_handler(add.handler())
     app.add_handler(catalog.handler())
+    app.add_handler(programs.add_handler())
+    app.add_handler(programs.edit_handler())
     commands = (
         ("start", onboarding.start),
         ("help", onboarding.help_cmd),
@@ -131,6 +135,7 @@ def build_application(config: Config) -> Application:
         ("me", onboarding.me_cmd),
         ("delete_account", onboarding.delete_account),
         ("fetch", fetch.fetch_cmd),
+        ("programs", programs.programs_cmd),
         ("find", browse.find_cmd),
         ("uni", browse.uni_cmd),
         ("list", browse.list_cmd),
@@ -164,6 +169,8 @@ def build_application(config: Config) -> Application:
         (browse.open_card_cb, r"^c:\d+$"),
         (browse.university_cb, r"^uv:\d+$"),
         (catalog.public_cb, r"^p:\d+$"),
+        (programs.program_cb, r"^g:\d+$"),
+        (programs.link_cb, r"^pl:\d+:\d+$"),
         (catalog.track_cb, r"^t:\d+:[MD]$"),
         (card.menu_cb, r"^m:[a-z]+:\d+$"),
         (card.action_cb, r"^a:[a-z]{2}:\d+(:\w+)?$"),
@@ -178,7 +185,7 @@ def build_application(config: Config) -> Application:
         (moderation.openalex_refresh, r"^oar:\d+$"),
         (moderation.openalex_unlink, r"^oau:\d+$"),
         (moderation.check_page_cb, r"^qv:\d+$"),
-        (moderation.queue_cb, r"^(q:[pcu]:\d+:(ok|okx|no|hide)|qr:[pcu]:\d+:[a-z]+|qb:[pcu]:\d+)$"),
+        (moderation.queue_cb, r"^(q:[pcug]:\d+:(ok|okx|no|hide)|qr:[pcug]:\d+:[a-z]+|qb:[pcug]:\d+)$"),
     )
     for fn, pattern in callbacks:
         app.add_handler(CallbackQueryHandler(fn, pattern=pattern))

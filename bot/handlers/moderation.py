@@ -12,7 +12,7 @@ from telegram.constants import ParseMode
 from ..formatting import e
 from ..keyboards import cb
 from ..repo import QueueItem, Reviewed
-from ..validation import EDITABLE
+from ..validation import editable_for
 from .common import Ctx, guard, reply, svc, tell
 
 log = logging.getLogger(__name__)
@@ -79,6 +79,26 @@ def render_item(item: QueueItem, remaining: int) -> str:
             lines.append(links)
         lines.append(f"Submitted by {e(who)}")
         return head + "\n".join(lines)
+    if item.kind == "g":
+        degree = "Doctorate" if d["track"] == "D" else "Master's"
+        flag = " (NEW, also pending)" if d["university_status"] == "pending" else ""
+        lines = [
+            f"<b>New program</b> #{item.id}",
+            f"<b>{e(d['name'])}</b>, {degree}" + (f", {e(d['intake'])}" if d.get("intake") else ""),
+            f"{e(d['university'])}, {e(d['country'] or '?')}{flag}",
+        ]
+        if d.get("deadline"):
+            lines.append(
+                f"Deadline: {d['deadline'].isoformat()}  Source: "
+                + (_link("page", d.get("deadline_source_url")) or "none given")
+            )
+        for label, key in (("Language", "language_test"), ("Requirements", "requirements")):
+            if d.get(key):
+                lines.append(f"{label}: {e(d[key])}")
+        if _link("program page", d.get("url")):
+            lines.append(_link("program page", d.get("url")))
+        lines.append(f"Submitted by {e(who)}")
+        return head + "\n".join(lines)
     if item.kind == "u":
         return (
             head
@@ -89,7 +109,7 @@ def render_item(item: QueueItem, remaining: int) -> str:
             head + f"<b>Report</b> #{item.id}\n{e(d['professor'])}, {e(d['university'])}\n"
             f"Reason: {e(d.get('reason') or '(none)')}\nSubmitted by {e(who)}"
         )
-    label = EDITABLE[d["field"]][0]
+    label = editable_for(d["entity"])[d["field"]][0]
     return (
         head + f"<b>Edit suggestion</b> #{item.id}\n{e(d['professor'])}, {e(d['university'])}\n"
         f"{e(label)}: {e(d.get('old_value') or '(empty)')} → <b>{e(d.get('new_value') or '(empty)')}</b>\n"
@@ -105,7 +125,7 @@ def item_keyboard(item: QueueItem) -> Markup:
             [
                 [
                     Btn("Resolved", callback_data=cb("q", k, i, "ok")),
-                    Btn("Hide professor", callback_data=cb("q", k, i, "hide")),
+                    Btn("Hide entry", callback_data=cb("q", k, i, "hide")),
                 ],
                 [Btn("Dismiss", callback_data=cb("q", k, i, "no"))],
             ]
@@ -199,10 +219,12 @@ async def queue_cb(update: Update, context: Ctx, user):
         act = parts[3]
         if act == "hide":
             item = await s.repo.queue_item("c", item_id)
-            if item:
+            if item and item.data["entity"] == "program":
+                await s.repo.hide_program(user.id, item.data["entity_id"], "hidden after report")
+            elif item:
                 await s.repo.hide_professor(user.id, item.data["entity_id"], "hidden after report")
             result = await s.repo.approve("c", item_id, user.id)
-            verdict = "Professor hidden"
+            verdict = "Entry hidden"
         else:
             result = await s.repo.approve(kind, item_id, user.id, drop_email=(act == "okx"))
             verdict = "Approved"

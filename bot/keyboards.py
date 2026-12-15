@@ -50,6 +50,7 @@ def card_keyboard(p: Professor, undo: bool = False) -> Markup:
                 Btn("Add note", callback_data=cb("n", t)),
                 Btn("Draft email >", callback_data=cb("m", "draft", t)),
             ],
+            [Btn("Program >", callback_data=cb("m", "prog", t))],
             [
                 Btn("Public page", callback_data=cb("p", p.pid)),
                 Btn("Stop tracking", callback_data=cb("m", "del", t)),
@@ -175,3 +176,39 @@ def digest_buttons(profs: list[Professor], today) -> list[list[Btn]]:
             ]
         rows.append(row)
     return rows
+
+
+def program_label(g: dict) -> str:
+    when = f", {g['deadline'].isoformat()}" if g.get("deadline") else ""
+    mark = " (pending)" if g["status"] == "pending" else ""
+    text = f"{g['name']} {g['intake']}".strip() + when + mark
+    return text if len(text) <= 48 else text[:47] + "…"
+
+
+def program_menu(p: Professor, programs: list[dict]) -> Markup:
+    """Pick the program a tracked professor belongs to."""
+    t = p.tid
+    rows = [[Btn(program_label(g), callback_data=cb("pl", t, g["id"]))] for g in programs]
+    rows.append([Btn("Not listed? Add the program", callback_data=cb("pa", t))])
+    if p.gid:
+        rows.append([Btn("Unlink the program", callback_data=cb("pl", t, 0))])
+    rows.append([Btn("< Back", callback_data=cb("m", "main", t))])
+    return Markup(rows)
+
+
+def program_hits(programs: list[dict]) -> list[list[Btn]]:
+    return [[Btn(program_label(g), callback_data=cb("g", g["id"]))] for g in programs]
+
+
+def program_keyboard(view: dict) -> Markup:
+    gid = view["id"]
+    rows = []
+    if view["status"] == "approved":
+        rows.append(
+            [
+                Btn("Suggest a correction", callback_data=cb("ge", gid)),
+                Btn("Report a problem", callback_data=cb("gr", gid)),
+            ]
+        )
+    rows.append([Btn("Professors here", callback_data=cb("uv", view["university_id"]))])
+    return Markup(rows)

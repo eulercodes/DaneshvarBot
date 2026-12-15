@@ -44,6 +44,8 @@ class Professor:
     tid: int  # tracking id (the private row owned by one user)
     data: dict[str, str] = field(default_factory=dict)
     pid: int | None = None  # public professor id
+    gid: int | None = None  # linked program id
+    uid: int | None = None  # university id
 
     def get(self, column: str) -> str:
         return (self.data.get(column) or "").strip()

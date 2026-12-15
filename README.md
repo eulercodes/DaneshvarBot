@@ -34,6 +34,8 @@ the next applicant too.
 - **Open data, no scraping of Google Scholar.** h-index, citations and top papers come from OpenAlex once a
   moderator links the right author. `/fetch` prefills a professor from a public faculty page, politely
   and within robots.txt. See [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
+- **Deadlines entered once.** Programs live in the shared catalog with their official deadline and requirements.
+  Link one to a professor and the deadline shows up on your card, your digest and your calendar file.
 - **Feels like an app.** Menu buttons, a getting-started checklist, one-tap undo, quick actions on the digest, and
   `/calendar` to put deadlines in your phone's calendar.
 - **Fast updates.** Tap *Contacted*, *Reply > Positive*, *Reminder > In 7 days*. Dates, follow-up counts and
@@ -98,6 +100,7 @@ Without Docker: install PostgreSQL, `pip install -r requirements.txt`, set `DATA
 | `/list`, `/top`, `/deadlines` | Your professors by status, best score, upcoming deadline |
 | `/today`, `/stats` | What needs attention now; pipeline overview |
 | `/calendar`, `/catalog`, `/checklist` | Calendar file of your dates; catalog numbers; getting-started steps |
+| `/programs <text>`, `/addprogram` | Search degree programs and deadlines; add one for everyone |
 | `/uni <text>` | Professors at a university |
 | `/export [csv]`, `/import` | Download or bring in your data |
 | `/weights` | Tune how scores are calculated |

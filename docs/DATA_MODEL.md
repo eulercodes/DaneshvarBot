@@ -28,6 +28,17 @@ erDiagram
   wherever the professor is.
 - `created_by` is nullable. Deleting a user anonymises their submissions instead of removing them.
 
+## Programs (shared, reviewed)
+
+`programs` holds a degree program at a university: name, degree track (`M` or `D`), intake (for example
+"Fall 2027"), deadline with `deadline_source_url`, program page, language requirement, requirements, tuition and funding
+notes. Same review states as the rest of the catalog. One entry per university, name, degree and intake, so a new
+year's intake is a new entry. `reviewed_at` records when it was last verified.
+
+`trackings.program_id` optionally points a user's tracking at a program of the same university and degree. The tracker's
+**effective deadline** is the user's own private deadline when set, otherwise the program's. It feeds the card,
+`/deadlines`, the digest and `/calendar`. A hidden or rejected program stops providing a deadline.
+
 ## Private tracker (per user)
 
 `trackings` has one row per user, professor and degree track (`M` or `D`). It holds everything personal:

@@ -21,6 +21,8 @@ HELP = (
     "<b>Daily use</b>\n"
     "/find &lt;text&gt; - search the catalog (name, university, country, topic)\n"
     "/add - add a professor the catalog does not have yet\n"
+    "/programs - search degree programs and their deadlines\n"
+    "/addprogram - add a program for everyone (after review)\n"
     "/list - your professors by status\n"
     "/today - what needs attention now\n"
     "/top - your best matches by score\n"

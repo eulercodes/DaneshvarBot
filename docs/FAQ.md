@@ -19,6 +19,15 @@ stays in your list. Fix the problem and add it again, or `/find` the existing en
 Emails are public only after a moderator verifies them against a source page. Suggest the email with a
 source link through *Suggest a correction*.
 
+**Where do deadlines come from?**
+From the shared programs catalog. Someone adds a program with its deadline and the official page that states it, a moderator
+checks it, and then everyone who links that program to a professor sees the deadline. You can always set your own deadline on a
+professor card, which takes priority over the program's.
+
+**The deadline looks wrong or out of date.**
+Open the program (`/programs`), tap *Suggest a correction*, choose *Application deadline*, and send the new date with a link
+to the official page.
+
 **Can I track the same professor for Master's and PhD?**
 Yes. Each degree is tracked separately.
 

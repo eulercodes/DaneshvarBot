@@ -6,6 +6,21 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+### Added
+- **Programs in the shared catalog**: a degree program at a university with intake, deadline and its official source,
+  language requirement, requirements, tuition and funding notes. Reviewed by moderators like everything public.
+- `/programs <text>` to search, `/addprogram` to add, and **Program >** on a professor card to link one.
+  A linked program's deadline appears on the card, in `/deadlines`, the digest and `/calendar`; a deadline you set yourself
+  still wins.
+- Suggest corrections to a program (a deadline correction always needs a source link) and report problems. Moderators see
+  programs, corrections and reports in the queue, and can hide an outdated program.
+- Migration 003.
+
+### Fixed
+- Program names are no longer normalised like people's names, which would have dropped leading words such as "PhD".
+
 ## [0.4.0] - 2026-12-13
 
 ### Added

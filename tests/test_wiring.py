@@ -82,6 +82,7 @@ def test_all_buttons_are_routed():
         (
             "c",
             {
+                "entity": "professor",
                 "field": None,
                 "professor": "P",
                 "university": "U",
@@ -93,6 +94,7 @@ def test_all_buttons_are_routed():
         (
             "c",
             {
+                "entity": "professor",
                 "field": "h",
                 "professor": "P",
                 "university": "U",
@@ -105,6 +107,71 @@ def test_all_buttons_are_routed():
         item = QueueItem(kind, 99, extra)
         keyboards.append(moderation.item_keyboard(item))
         moderation.render_item(item, 3)
+    for kind, extra in (
+        (
+            "g",
+            {
+                "name": "MSc EE",
+                "track": "M",
+                "intake": "Fall 2027",
+                "university": "U",
+                "country": "C",
+                "university_status": "pending",
+                "deadline": __import__("datetime").date(2027, 1, 15),
+                "deadline_source_url": "https://x.edu/d",
+                "url": "https://x.edu/p",
+                "language_test": "IELTS 6.5",
+                "requirements": "GPA 3.0",
+                "submitter": 1,
+                "submitter_name": "x",
+            },
+        ),
+        (
+            "c",
+            {
+                "entity": "program",
+                "field": "deadline",
+                "subject": "MSc EE",
+                "professor": "MSc EE",
+                "university": "U",
+                "new_value": "2027-02-01",
+                "old_value": "2027-01-15",
+                "source_url": "https://x.edu/d",
+                "submitter": 1,
+                "submitter_name": "x",
+            },
+        ),
+        (
+            "c",
+            {
+                "entity": "program",
+                "field": None,
+                "subject": "MSc EE",
+                "professor": "MSc EE",
+                "university": "U",
+                "reason": "wrong",
+                "submitter": 1,
+                "submitter_name": "x",
+            },
+        ),
+    ):
+        item = QueueItem(kind, 99, extra)
+        keyboards.append(moderation.item_keyboard(item))
+        moderation.render_item(item, 3)
+    view_g = {"id": 5, "status": "approved", "university_id": 7}
+    keyboards += [K.program_keyboard(view_g), K.program_keyboard({**view_g, "status": "pending"})]
+    keyboards.append(
+        K.program_menu(
+            prof, [{"id": 3, "name": "MSc EE", "intake": "Fall 2027", "status": "approved", "deadline": None}]
+        )
+    )
+    keyboards.append(K.program_menu(Professor("M", 4, {"Professor Name": "N"}, gid=3), []))
+    keyboards.append(
+        K.Markup(
+            K.program_hits([{"id": 3, "name": "MSc", "intake": "", "status": "pending", "deadline": None}])
+        )
+    )
+    keyboards.append(moderation.reason_keyboard("g", 99))
     keyboards.append(moderation.reason_keyboard("p", 99))
     keyboards.append(K.Markup([[K.Btn("Use these details in /add", callback_data="fa:go")]]))
     seen = 0

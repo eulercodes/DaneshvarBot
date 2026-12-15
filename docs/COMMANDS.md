@@ -7,6 +7,8 @@
 | `/start` | Sign up. Shows the rules and an "I agree" button the first time |
 | `/help` | Command overview |
 | `/find <text>` | Search the catalog. Each word must match the name, topic, university or country. Your own pending entries appear marked "(pending)" |
+| `/programs <text>` | Search the shared programs: degree programs with their deadline, requirements and links. Try `/programs munich electrical` |
+| `/addprogram` | Add a program for everyone (university, name, degree, intake, deadline with its official source, links, requirements). Goes to review |
 | `/uni <text>` | List the professors of a university |
 | `/fetch <link>` | Read a professor's public faculty page and offer the details as a starting point for `/add`. Limited to 10 lookups an hour per user |
 | `/add` | Add a professor: degree, university, name, field, research area, profile link, email and its source. Offers existing matches first. Goes to review |
@@ -64,6 +66,7 @@
 | **Add note** | Appends your next message to Notes with today's date |
 | **Draft email >** | First contact, follow-up or thank-you template to copy. Fill in the `[brackets]` |
 | **Public page** | Opens the shared catalog entry |
+| **Program >** | Pick the program this professor belongs to from the catalog, or add one. Its deadline then appears on your card, in your digest and in `/calendar`. A deadline you set yourself always wins |
 | **Stop tracking** | Removes it from your list. The catalog entry stays |
 | **Undo last change** | Appears right after a button changes something. Restores exactly the values that button changed. Works for the last change only, within ten minutes |
 

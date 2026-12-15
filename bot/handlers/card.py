@@ -12,7 +12,7 @@ from telegram.constants import ParseMode
 from .. import actions, colmap
 from ..emailtpl import TEMPLATES
 from ..formatting import card, e
-from ..keyboards import card_keyboard, menu_keyboard
+from ..keyboards import card_keyboard, menu_keyboard, program_menu
 from .common import Ctx, guarded, reply, svc
 
 TOASTS = {
@@ -45,6 +45,10 @@ async def menu_cb(update: Update, context: Ctx, user):
     if prof is None:
         return
     await update.callback_query.answer()
+    if menu == "prog":
+        programs = await svc(context).repo.programs_of(user.id, prof.uid, prof.track)
+        await update.callback_query.edit_message_reply_markup(program_menu(prof, programs))
+        return
     await update.callback_query.edit_message_reply_markup(menu_keyboard(menu, prof))
 
 

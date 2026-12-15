@@ -32,7 +32,8 @@ def _deadline_text(prof: Professor, today: date) -> str:
         return f"{when} (passed {-days}d ago)"
     if days == 0:
         return f"{when} (today)"
-    return f"{when} ({days}d left)"
+    suffix = ", from the program" if prof.get(S.COL_DEADLINE_SOURCE) == "program" else ""
+    return f"{when} ({days}d left{suffix})"
 
 
 def short_line(prof: Professor) -> str:
@@ -77,6 +78,8 @@ def card(prof: Professor, today: date) -> str:
     if sel:
         lines.append(f"Selected: {e(sel)}")
     lines.append(f"Application: {e(prof.app_status or 'Not set')}")
+    if prof.get(S.COL_PROGRAM):
+        lines.append(f"Program: {e(prof.get(S.COL_PROGRAM))}")
 
     if prof.is_yes(S.COL_CONTACTED):
         age = _ago(prof.contact_age(today))
@@ -230,4 +233,46 @@ def public_card(view: dict, papers: list[dict] | tuple = ()) -> str:
     if view["status"] == "pending":
         lines.append("")
         lines.append("<i>Waiting for moderator review. Only you can see this entry for now.</i>")
+    return "\n".join(lines)[:MAX_MESSAGE]
+
+
+def program_card(view: dict, today: date) -> str:
+    """A shared program entry. Contains nothing about any user."""
+    degree = "Doctorate" if view["track"] == "D" else "Master's"
+    head = (
+        f"<b>{e(view['name'])}</b>  <i>{degree}"
+        + (f", {e(view['intake'])}" if view.get("intake") else "")
+        + "</i>"
+    )
+    lines = [head, e(", ".join(x for x in (view["university"], view.get("country")) if x))]
+    deadline = view.get("deadline")
+    if deadline:
+        days = (deadline - today).days
+        when = (
+            f"passed {-days}d ago, a correction is welcome"
+            if days < 0
+            else ("today" if days == 0 else f"{days}d left")
+        )
+        line = f"Deadline: {deadline.isoformat()} ({when})"
+        src = view.get("deadline_source_url") or ""
+        if src.startswith(("http://", "https://")):
+            line += f' <a href="{escape(src, quote=True)}">source</a>'
+        lines.append(line)
+    else:
+        lines.append("Deadline: not listed yet")
+    for label, key in (
+        ("Language", "language_test"),
+        ("Requirements", "requirements"),
+        ("Tuition", "tuition"),
+        ("Funding", "funding_info"),
+    ):
+        if view.get(key):
+            lines.append(f"{label}: {e(view[key])}")
+    url = view.get("url") or ""
+    if url.startswith(("http://", "https://")):
+        lines.append(f'<a href="{escape(url, quote=True)}">Program page</a>')
+    if view["status"] == "pending":
+        lines += ["", "<i>Waiting for moderator review. Only you can see this entry for now.</i>"]
+    elif view.get("reviewed_at"):
+        lines += ["", f"Last verified {view['reviewed_at'].date().isoformat()}"]
     return "\n".join(lines)[:MAX_MESSAGE]
